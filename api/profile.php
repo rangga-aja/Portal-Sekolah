@@ -1,13 +1,10 @@
 <?php
 require_once __DIR__ . '/../config/database.php';
 
-if (!isset($_SESSION['id_user'])) {
-    jsonResponse(false, 'Sesi berakhir. Silakan login kembali.');
-}
-
-$id_user = (int)$_SESSION['id_user'];
+$id_user = requireLogin();
 $role = $_SESSION['role'];
 $action = $_POST['action'] ?? $_GET['action'] ?? '';
+verifyCsrfToken();
 
 if ($action === 'change_password') {
     $old_pass = $_POST['old_password'] ?? '';
@@ -104,8 +101,8 @@ if ($action === 'update_contact') {
         $upd = $conn->prepare("UPDATE admin_tu SET no_hp = ?, email = ?, alamat_lengkap = ? WHERE id_user = ?");
         $upd->bind_param("sssi", $no_hp, $email, $alamat, $id_user);
         $upd->execute();
-    } elseif ($role === 'wali_kelas') {
-        $upd = $conn->prepare("UPDATE wali_kelas SET no_hp = ?, email = ?, alamat_lengkap = ? WHERE id_user = ?");
+    } elseif ($role === 'guru') {
+        $upd = $conn->prepare("UPDATE guru SET no_hp = ?, email = ?, alamat_lengkap = ? WHERE id_user = ?");
         $upd->bind_param("sssi", $no_hp, $email, $alamat, $id_user);
         $upd->execute();
     } elseif ($role === 'siswa_ortu') {
@@ -116,6 +113,20 @@ if ($action === 'update_contact') {
         $upd->execute();
     }
     jsonResponse(true, 'Nama akun & informasi kontak profil berhasil diperbarui.');
+}
+
+if ($action === 'get_notifications') {
+    $st = $conn->prepare("SELECT * FROM notifikasi WHERE id_user_tujuan = ? ORDER BY created_at DESC LIMIT 50");
+    $st->bind_param("i", $id_user);
+    $st->execute();
+    jsonResponse(true, 'Notifikasi dimuat.', ['items' => $st->get_result()->fetch_all(MYSQLI_ASSOC)]);
+}
+
+if ($action === 'mark_notifications_read') {
+    $st = $conn->prepare("UPDATE notifikasi SET dibaca = 1 WHERE id_user_tujuan = ?");
+    $st->bind_param("i", $id_user);
+    $st->execute();
+    jsonResponse(true, 'Semua notifikasi ditandai dibaca.');
 }
 
 jsonResponse(false, 'Aksi profil tidak dikenali.');

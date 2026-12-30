@@ -1,9 +1,8 @@
 <?php
 require_once __DIR__ . '/../config/database.php';
 
-if (($_SESSION['role'] ?? '') !== 'super_admin') {
-    jsonResponse(false, 'Akses ditolak. Fitur ini khusus Administrator Utama Sekolah.');
-}
+requireRole(['super_admin']);
+verifyCsrfToken();
 
 $action = $_POST['action'] ?? $_GET['action'] ?? '';
 $defaultPassHash = '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi'; // "123456"
@@ -60,21 +59,37 @@ if ($action === 'create_account') {
             $insS = $conn->prepare("INSERT INTO siswa (id_user, id_kelas, nis, nisn, nik_siswa, nama_lengkap, jenis_kelamin, tempat_lahir, tanggal_lahir, agama, anak_ke, tahun_masuk, no_hp_siswa, email_siswa, alamat_lengkap, nama_ayah, pekerjaan_ayah, nama_ibu, pekerjaan_ibu, no_hp_ortu, email_ortu) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
             $insS->bind_param("iissssssssiisssssssss", $new_id_user, $id_kelas, $nomor_induk, $nisn, $nik, $nama_lengkap, $jk, $tmp_lahir, $tgl_lahir, $agama, $anak_ke, $tahun_masuk, $no_hp, $email, $alamat, $nama_ayah, $pek_ayah, $nama_ibu, $pek_ibu, $hp_ortu, $email_ortu);
             $insS->execute();
-        } elseif ($role_baru === 'wali_kelas') {
-            $id_kelas = (int)($_POST['id_kelas'] ?? 1);
-            // Cek apakah kelas sudah memiliki wali kelas
-            $cekW = $conn->query("SELECT id_wali_kelas FROM wali_kelas WHERE id_kelas = $id_kelas");
-            if ($cekW->num_rows > 0) {
-                throw new Exception("Kelas tersebut sudah memiliki Wali Kelas aktif. Pilih kelas lain atau hapus/ganti wali kelas lama.");
-            }
+            $new_id_siswa = $conn->insert_id;
+
+            $period = getActivePeriod($conn);
+            $insR = $conn->prepare("INSERT IGNORE INTO riwayat_kelas_siswa (id_siswa, id_kelas, id_tahun_ajaran, status_kenaikan) VALUES (?, ?, ?, 'Aktif')");
+            $insR->bind_param("iii", $new_id_siswa, $id_kelas, $period['id_tahun_ajaran']);
+            $insR->execute();
+        } elseif ($role_baru === 'guru') {
             $nuptk = trim($_POST['nuptk'] ?? '');
-            $mapel = trim($_POST['mata_pelajaran'] ?? 'Guru Mata Pelajaran');
+            $bidang = trim($_POST['bidang_keahlian'] ?? ($_POST['mata_pelajaran'] ?? 'Guru Mata Pelajaran'));
             $gol = trim($_POST['golongan_pangkat'] ?? 'Penata / III-c');
             $pend = trim($_POST['pendidikan_terakhir'] ?? 'S1 Pendidikan');
 
-            $insW = $conn->prepare("INSERT INTO wali_kelas (id_user, id_kelas, nip, nuptk, nama_lengkap, nik, jenis_kelamin, tempat_lahir, tanggal_lahir, agama, mata_pelajaran, golongan_pangkat, pendidikan_terakhir, no_hp, email, alamat_lengkap) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-            $insW->bind_param("iissssssssssssss", $new_id_user, $id_kelas, $nomor_induk, $nuptk, $nama_lengkap, $nik, $jk, $tmp_lahir, $tgl_lahir, $agama, $mapel, $gol, $pend, $no_hp, $email, $alamat);
-            $insW->execute();
+            $insG = $conn->prepare("INSERT INTO guru (id_user, nip, nuptk, nama_lengkap, nik, jenis_kelamin, tempat_lahir, tanggal_lahir, agama, bidang_keahlian, golongan_pangkat, pendidikan_terakhir, no_hp, email, alamat_lengkap, status_aktif) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)");
+            $insG->bind_param("issssssssssssss", $new_id_user, $nomor_induk, $nuptk, $nama_lengkap, $nik, $jk, $tmp_lahir, $tgl_lahir, $agama, $bidang, $gol, $pend, $no_hp, $email, $alamat);
+            $insG->execute();
+            $new_id_guru = $conn->insert_id;
+
+            // Opsional: jika Super Admin langsung menunjuk kelas binaan saat membuat akun guru
+            $id_kelas_wali = (int)($_POST['id_kelas_wali'] ?? 0);
+            if ($id_kelas_wali > 0) {
+                $period = getActivePeriod($conn);
+                $cekW = $conn->prepare("SELECT id_penugasan_wali FROM penugasan_wali_kelas WHERE id_kelas = ? AND id_semester = ? AND status_aktif = 1");
+                $cekW->bind_param("ii", $id_kelas_wali, $period['id_semester']);
+                $cekW->execute();
+                if ($cekW->get_result()->num_rows > 0) {
+                    throw new Exception("Kelas tersebut sudah memiliki Wali Kelas aktif pada periode berjalan.");
+                }
+                $insW = $conn->prepare("INSERT INTO penugasan_wali_kelas (id_guru, id_kelas, id_tahun_ajaran, id_semester, status_aktif, catatan) VALUES (?, ?, ?, ?, 1, 'Penunjukan saat pendaftaran guru')");
+                $insW->bind_param("iiii", $new_id_guru, $id_kelas_wali, $period['id_tahun_ajaran'], $period['id_semester']);
+                $insW->execute();
+            }
         } elseif ($role_baru === 'admin_tu') {
             $jabatanInput = trim($_POST['jabatan'] ?? '');
             if ($jabatanInput === '') {
@@ -112,6 +127,10 @@ if ($action === 'update_account_meta') {
     $upd = $conn->prepare("UPDATE users SET nama_akun = ?, status_aktif = ? WHERE id_user = ?");
     $upd->bind_param("sii", $nama_akun, $status_aktif, $id_user);
     $upd->execute();
+
+    $updG = $conn->prepare("UPDATE guru SET status_aktif = ? WHERE id_user = ?");
+    $updG->bind_param("ii", $status_aktif, $id_user);
+    $updG->execute();
 
     jsonResponse(true, 'Nama akun & status hak akses berhasil diperbarui.');
 }

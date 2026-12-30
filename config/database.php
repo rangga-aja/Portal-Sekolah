@@ -5,6 +5,7 @@ if (session_status() === PHP_SESSION_NONE) {
 
 date_default_timezone_set('Asia/Jakarta');
 require_once __DIR__ . '/school.php';
+require_once __DIR__ . '/auth.php';
 
 $DB_HOST = getenv('DB_HOST') ?: 'localhost';
 $DB_USER = getenv('DB_USER') ?: 'root';

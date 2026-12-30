@@ -2,6 +2,9 @@
 require_once __DIR__ . '/../config/database.php';
 
 $action = $_POST['action'] ?? $_GET['action'] ?? '';
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+    verifyCsrfToken();
+}
 
 if ($action === 'check_qr_status') {
     if (($_SESSION['role'] ?? '') !== 'siswa_ortu') jsonResponse(false, 'Akses ditolak.');
@@ -135,9 +138,9 @@ if ($action === 'create_bill') {
 }
 
 if ($action === 'send_reminder') {
-    if (($_SESSION['role'] ?? '') !== 'wali_kelas') {
-        jsonResponse(false, 'Fitur ini khusus untuk Wali Kelas.');
-    }
+    $ctx = requireWaliKelasContext($conn);
+    $guru = $ctx['guru'];
+    $wali = $ctx['wali'];
     $id_siswa = (int)($_POST['id_siswa'] ?? 0);
     $pesan = trim($_POST['pesan'] ?? '');
 
@@ -145,19 +148,39 @@ if ($action === 'send_reminder') {
         jsonResponse(false, 'Pesan pengingat tidak boleh kosong.');
     }
 
-    $w = $conn->query("SELECT w.nama_lengkap, k.nama_kelas FROM wali_kelas w JOIN kelas k ON w.id_kelas = k.id_kelas WHERE w.id_user = " . (int)$_SESSION['id_user'])->fetch_assoc();
-    $pengirim = ($w['nama_lengkap'] ?? 'Wali Kelas') . ' (Wali Kelas ' . ($w['nama_kelas'] ?? '') . ')';
+    // Validasi IDOR: pastikan siswa benar-benar berada di kelas binaan wali kelas aktif
+    $cekS = $conn->prepare("SELECT id_siswa, id_user FROM siswa WHERE id_siswa = ? AND id_kelas = ? LIMIT 1");
+    $cekS->bind_param("ii", $id_siswa, $wali['id_kelas']);
+    $cekS->execute();
+    $siswaRow = $cekS->get_result()->fetch_assoc();
+    if (!$siswaRow) {
+        http_response_code(403);
+        jsonResponse(false, 'Akses ditolak. Siswa tersebut bukan anggota kelas binaan Anda.');
+    }
 
-    $ins = $conn->prepare("INSERT INTO notifikasi_pengingat (id_siswa, pengirim, pesan) VALUES (?, ?, ?)");
-    $ins->bind_param("iss", $id_siswa, $pengirim, $pesan);
-    $ins->execute();
+    $pengirim = $guru['nama_lengkap'] . ' (Wali Kelas ' . $wali['nama_kelas'] . ')';
 
-    jsonResponse(true, 'Notifikasi pengingat berhasil dikirim ke akun terpadu Siswa & Orang Tua.');
+    $conn->begin_transaction();
+    try {
+        $ins = $conn->prepare("INSERT INTO notifikasi_pengingat (id_siswa, pengirim, pesan) VALUES (?, ?, ?)");
+        $ins->bind_param("iss", $id_siswa, $pengirim, $pesan);
+        $ins->execute();
+
+        sendNotification($conn, (int)$siswaRow['id_user'], $pengirim, 'SPP', 'Pengingat Pembayaran SPP', $pesan);
+        $conn->commit();
+        jsonResponse(true, 'Notifikasi pengingat SPP berhasil dikirim ke akun terpadu Siswa & Orang Tua.');
+    } catch (Throwable $e) {
+        $conn->rollback();
+        jsonResponse(false, 'Gagal mengirim pengingat: ' . $e->getMessage());
+    }
 }
 
 if ($action === 'get_receipt') {
+    requireLogin();
+    $roleNow = $_SESSION['role'] ?? '';
     $id_tagihan = (int)($_GET['id_tagihan'] ?? 0);
     $sql = "SELECT t.*, p.no_kuitansi, p.tanggal_bayar, p.metode_bayar, p.jumlah_bayar, p.verifikator,
+            s.id_user AS siswa_id_user, s.id_kelas AS siswa_id_kelas,
             s.nis, s.nisn, s.nama_lengkap, s.nama_ayah, k.jenjang, k.nama_kelas, k.jurusan
             FROM tagihan_spp t
             JOIN pembayaran p ON p.id_tagihan = t.id_tagihan
@@ -170,6 +193,19 @@ if ($action === 'get_receipt') {
     $data = $stmt->get_result()->fetch_assoc();
     if (!$data) {
         jsonResponse(false, 'Data kuitansi belum tersedia.');
+    }
+    // RBAC IDOR check: siswa hanya boleh melihat kuitansinya sendiri; guru biasa dilarang mengakses data keuangan!
+    if ($roleNow === 'siswa_ortu' && (int)$data['siswa_id_user'] !== (int)$_SESSION['id_user']) {
+        http_response_code(403);
+        jsonResponse(false, 'Akses ditolak. Anda hanya dapat melihat kuitansi milik Anda sendiri.');
+    }
+    if ($roleNow === 'guru') {
+        $guru = getGuruByUser($conn, (int)$_SESSION['id_user']);
+        $wali = $guru ? getActiveWaliKelas($conn, (int)$guru['id_guru']) : null;
+        if (!$wali || (int)$wali['id_kelas'] !== (int)$data['siswa_id_kelas']) {
+            http_response_code(403);
+            jsonResponse(false, 'Akses ditolak. Hanya Wali Kelas aktif yang dapat melihat status SPP kelas binaannya.');
+        }
     }
     jsonResponse(true, 'Kuitansi ditemukan', $data);
 }

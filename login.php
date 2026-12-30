@@ -38,7 +38,7 @@ if (isset($_SESSION['id_user'])) {
 
                     <h2 class="text-base sm:text-lg font-bold text-white leading-snug mb-2">Sistem Informasi Akademik &amp; Pembayaran SPP</h2>
                     <p class="text-xs text-slate-300 leading-relaxed mb-4">
-                        Gunakan <strong>NIS</strong> untuk akun terpadu Siswa &amp; Orang Tua, atau <strong>NIP</strong> untuk Administrator Sekolah, Staf Tata Usaha, dan Guru Wali Kelas.
+                        Gunakan <strong>NIS</strong> untuk akun terpadu Siswa &amp; Orang Tua, atau <strong>NIP</strong> untuk Administrator Sekolah, Staf Tata Usaha, dan Guru.
                     </p>
 
                     <!-- Kompetensi Keahlian Resmi -->
@@ -77,7 +77,7 @@ if (isset($_SESSION['id_user'])) {
 
                             <button type="button" onclick="fillLogin('198809212014021004')" class="w-full min-h-[46px] text-left px-3 py-2 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 transition flex items-center justify-between gap-2">
                                 <span class="min-w-0">
-                                    <span class="font-bold text-white block truncate">3. Wali Kelas XI TKR 1</span>
+                                    <span class="font-bold text-white block truncate">3. Guru &amp; Wali Kelas XI TKR 1</span>
                                     <span class="text-slate-300 text-[11px] block truncate tabular-nums">NIP: 198809212014021004 • Budi Santoso, M.Si.</span>
                                 </span>
                                 <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-white/20 text-white shrink-0">NIP</span>

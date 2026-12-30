@@ -5,11 +5,15 @@
 *.pem
 *.key
 
-# User-uploaded profile photos (keep folder tracked via .gitkeep)
+# User-uploaded files (keep folders tracked via .gitkeep)
 uploads/profiles/*
 !uploads/profiles/.gitkeep
+uploads/akademik/**/*
+!uploads/akademik/.gitkeep
+!uploads/akademik/.htaccess
 
 # Local database dumps, exports & backups
+database/backups/
 *.csv
 *.bak
 *.sql.gz

@@ -1,0 +1,382 @@
+/* ==========================================================================
+   SMKS RAKSANA 1 MEDAN - Design System & Centralized CSS Variables
+   Derived from Official Logo (#0C153C Navy Shield) & SPMB Brochure (#0079D4 / #F5B800)
+   All text pairings mathematically verified >= 4.5:1 WCAG AA contrast
+   ========================================================================== */
+
+:root {
+    /* Primary Institutional Palette */
+    --raksana-navy: #0D153C;
+    --raksana-navy-elevated: #162257;
+    --raksana-navy-hover: #1E2D6E;
+    --raksana-navy-border: #25367D;
+
+    /* Action & Interactive Blue (WCAG AA 7.18:1 with white text) */
+    --raksana-blue: #0058A3;
+    --raksana-blue-hover: #004582;
+    --raksana-blue-active: #003768;
+    --raksana-blue-soft: #EBF4FF;
+    --raksana-blue-border: #BDD8F7;
+
+    /* Official Brochure Accent Gold (used sparingly as deliberate identity accent) */
+    --raksana-gold: #F5B800;
+    --raksana-gold-soft: #FFFBEB;
+    --raksana-gold-border: #FCD34D;
+    --raksana-gold-ink: #784D00;
+
+    /* Neutral Reading Surfaces & Borders */
+    --surface-canvas: #F3F6FA;
+    --surface-card: #FFFFFF;
+    --surface-subtle: #F8FAFC;
+    --surface-muted: #EEF2F7;
+    --border-subtle: #E2E8F0;
+    --border-default: #CBD5E1;
+    --border-strong: #94A3B8;
+
+    /* Typography Hierarchy (WCAG AA >= 7.24:1 on white and #F8FAFC) */
+    --ink-primary: #0F172A;
+    --ink-secondary: #334155;
+    --ink-muted: #475569;
+
+    /* Semantic Status Colors (Preserved: Green = Lunas, Red = Belum Lunas, Amber = Peringatan) */
+    --status-paid-bg: #ECFDF5;
+    --status-paid-text: #065F46;
+    --status-paid-border: #A7F3D0;
+    --status-paid-btn: #047857;
+    --status-paid-btn-hover: #065F46;
+
+    --status-unpaid-bg: #FEF2F2;
+    --status-unpaid-text: #991B1B;
+    --status-unpaid-border: #FECACA;
+    --status-unpaid-btn: #B91C1C;
+    --status-unpaid-btn-hover: #991B1B;
+
+    --status-warn-bg: #FFFBEB;
+    --status-warn-text: #92400E;
+    --status-warn-border: #FDE68A;
+    --status-warn-btn: #B45309;
+    --status-warn-btn-hover: #92400E;
+
+    /* Deliberate Radius & Elevation Hierarchy (no uniform pills or excessive floating shadows) */
+    --radius-shell: 16px;
+    --radius-card: 12px;
+    --radius-control: 8px;
+    --radius-badge: 6px;
+
+    --shadow-card: 0 1px 3px rgba(13, 21, 60, 0.06), 0 1px 2px rgba(13, 21, 60, 0.04);
+    --shadow-elevated: 0 10px 24px -6px rgba(13, 21, 60, 0.14), 0 4px 10px -4px rgba(13, 21, 60, 0.08);
+}
+
+*, *::before, *::after {
+    box-sizing: border-box;
+}
+
+html {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: var(--surface-canvas);
+    color: var(--ink-primary);
+    -webkit-text-size-adjust: 100%;
+}
+
+body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: var(--surface-canvas);
+    color: var(--ink-primary);
+    margin: 0;
+    overflow-x: hidden;
+}
+
+.tabular-nums {
+    font-variant-numeric: tabular-nums;
+}
+
+/* Base Interaction Affordances (R-39) */
+a[href],
+button:not(:disabled),
+select:not(:disabled),
+summary,
+label[for],
+input[type="checkbox"]:not(:disabled),
+input[type="radio"]:not(:disabled),
+[role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+}
+
+button:disabled,
+select:disabled,
+input:disabled,
+textarea:disabled,
+[aria-disabled="true"] {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
+/* Keyboard Accessibility Focus Ring (R-32) */
+:focus-visible {
+    outline: 2.5px solid var(--raksana-blue) !important;
+    outline-offset: 2px !important;
+}
+
+.surface-navy :focus-visible {
+    outline: 2.5px solid var(--raksana-gold) !important;
+    outline-offset: 2px !important;
+}
+
+/* Institutional Component Classes Driven by CSS Variables */
+.surface-navy {
+    background-color: var(--raksana-navy);
+    color: #FFFFFF;
+}
+
+.surface-navy-card {
+    background-color: var(--raksana-navy-elevated);
+    border: 1px solid var(--raksana-navy-border);
+}
+
+.raksana-card {
+    background-color: var(--surface-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-card);
+}
+
+.raksana-banner {
+    background-color: var(--raksana-navy);
+    color: #FFFFFF;
+    border-radius: var(--radius-shell);
+    border-top: 4px solid var(--raksana-gold);
+    box-shadow: var(--shadow-card);
+}
+
+.btn-primary {
+    background-color: var(--raksana-blue);
+    color: #FFFFFF;
+    border-radius: var(--radius-control);
+    font-weight: 700;
+    min-height: 44px;
+    transition: background-color 150ms ease, transform 100ms ease;
+}
+.btn-primary:hover:not(:disabled) {
+    background-color: var(--raksana-blue-hover);
+}
+.btn-primary:active:not(:disabled) {
+    background-color: var(--raksana-blue-active);
+    transform: translateY(1px);
+}
+
+.btn-navy {
+    background-color: var(--raksana-navy);
+    color: #FFFFFF;
+    border-radius: var(--radius-control);
+    font-weight: 700;
+    min-height: 44px;
+    transition: background-color 150ms ease;
+}
+.btn-navy:hover:not(:disabled) {
+    background-color: var(--raksana-navy-hover);
+}
+
+.btn-secondary {
+    background-color: var(--surface-card);
+    color: var(--ink-primary);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-control);
+    font-weight: 600;
+    min-height: 44px;
+    transition: background-color 150ms ease, border-color 150ms ease;
+}
+.btn-secondary:hover:not(:disabled) {
+    background-color: var(--surface-subtle);
+    border-color: var(--border-strong);
+}
+
+.btn-paid {
+    background-color: var(--status-paid-btn);
+    color: #FFFFFF;
+    border-radius: var(--radius-control);
+    font-weight: 700;
+    min-height: 40px;
+    transition: background-color 150ms ease;
+}
+.btn-paid:hover:not(:disabled) {
+    background-color: var(--status-paid-btn-hover);
+}
+
+.btn-warn {
+    background-color: var(--status-warn-btn);
+    color: #FFFFFF;
+    border-radius: var(--radius-control);
+    font-weight: 700;
+    min-height: 40px;
+    transition: background-color 150ms ease;
+}
+.btn-warn:hover:not(:disabled) {
+    background-color: var(--status-warn-btn-hover);
+}
+
+.btn-danger {
+    background-color: var(--status-unpaid-btn);
+    color: #FFFFFF;
+    border-radius: var(--radius-control);
+    font-weight: 700;
+    min-height: 40px;
+    transition: background-color 150ms ease;
+}
+.btn-danger:hover:not(:disabled) {
+    background-color: var(--status-unpaid-btn-hover);
+}
+
+/* Form Controls */
+.form-control {
+    width: 100%;
+    min-height: 44px;
+    padding: 0.625rem 0.875rem;
+    background-color: var(--surface-card);
+    color: var(--ink-primary);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-control);
+    font-size: 0.875rem;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.form-control:hover:not(:disabled):not([readonly]) {
+    border-color: var(--border-strong);
+}
+.form-control:focus {
+    border-color: var(--raksana-blue);
+    box-shadow: 0 0 0 3px rgba(0, 88, 163, 0.14);
+}
+.form-control[readonly] {
+    background-color: var(--surface-muted);
+    color: var(--ink-secondary);
+}
+
+/* Sidebar Navigation */
+.sidebar-nav-btn {
+    width: 100%;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.6875rem 0.875rem;
+    border-radius: var(--radius-control);
+    color: #CBD5E1;
+    font-weight: 500;
+    font-size: 0.875rem;
+    border-left: 3px solid transparent;
+    transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+    text-align: left;
+}
+.sidebar-nav-btn:hover {
+    background-color: var(--raksana-navy-elevated);
+    color: #FFFFFF;
+}
+.sidebar-nav-btn.is-active {
+    background-color: var(--raksana-blue);
+    color: #FFFFFF;
+    font-weight: 700;
+    border-left-color: var(--raksana-gold);
+}
+
+/* Status & Major Badges */
+.badge-paid {
+    background-color: var(--status-paid-bg);
+    color: var(--status-paid-text);
+    border: 1px solid var(--status-paid-border);
+    border-radius: var(--radius-badge);
+    font-weight: 700;
+}
+.badge-unpaid {
+    background-color: var(--status-unpaid-bg);
+    color: var(--status-unpaid-text);
+    border: 1px solid var(--status-unpaid-border);
+    border-radius: var(--radius-badge);
+    font-weight: 700;
+}
+.badge-warn {
+    background-color: var(--status-warn-bg);
+    color: var(--status-warn-text);
+    border: 1px solid var(--status-warn-border);
+    border-radius: var(--radius-badge);
+    font-weight: 700;
+}
+.badge-brand {
+    background-color: var(--raksana-blue-soft);
+    color: var(--raksana-blue);
+    border: 1px solid var(--raksana-blue-border);
+    border-radius: var(--radius-badge);
+    font-weight: 700;
+}
+.badge-gold {
+    background-color: var(--raksana-gold-soft);
+    color: var(--raksana-gold-ink);
+    border: 1px solid var(--raksana-gold-border);
+    border-radius: var(--radius-badge);
+    font-weight: 700;
+}
+
+/* Data Tables */
+.raksana-table th {
+    background-color: var(--surface-subtle);
+    color: var(--ink-muted);
+    font-weight: 700;
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    border-bottom: 1px solid var(--border-subtle);
+}
+.raksana-table td {
+    border-bottom: 1px solid #F1F5F9;
+    color: var(--ink-primary);
+}
+.raksana-table tbody tr:hover {
+    background-color: #F8FAFC;
+}
+
+/* Modal Backdrop & Panel */
+.modal-backdrop {
+    background-color: rgba(13, 21, 60, 0.62);
+}
+.modal-panel {
+    background-color: var(--surface-card);
+    border-radius: var(--radius-shell);
+    border: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-elevated);
+}
+.modal-header {
+    background-color: var(--raksana-navy);
+    color: #FFFFFF;
+    border-bottom: 3px solid var(--raksana-gold);
+}
+
+/* Respect Reduced Motion (R-39) */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+/* Official Receipt Print Stylesheet */
+@media print {
+    body * {
+        visibility: hidden;
+    }
+    #receiptPrintArea,
+    #receiptPrintArea * {
+        visibility: visible;
+    }
+    #receiptPrintArea {
+        position: fixed;
+        left: 0;
+        top: 0;
+        width: 100%;
+        padding: 24px;
+        background: #FFFFFF !important;
+        color: #0F172A !important;
+    }
+    .no-print {
+        display: none !important;
+    }
+}

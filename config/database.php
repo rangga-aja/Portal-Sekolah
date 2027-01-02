@@ -93,6 +93,15 @@ function createPgsqlConnection(array $overrides = []): PDO {
         $sslMode
     );
 
+    // Pass the CA explicitly because Apache and libpq can use different environments.
+    $ca = envValue('PGSSLROOTCERT', '');
+    if ($ca && in_array($sslMode, ['verify-ca', 'verify-full'], true)) {
+        if (!is_readable($ca) || strpbrk($ca, ";'\r\n") !== false) {
+            throw new RuntimeException('Sertifikat CA PostgreSQL tidak dapat dibaca.');
+        }
+        $dsn .= ";sslrootcert='" . str_replace('\\', '/', $ca) . "'";
+    }
+
     $options = [
         PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,

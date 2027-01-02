@@ -18,10 +18,10 @@ if ($action === 'change_password') {
         jsonResponse(false, 'Konfirmasi password baru tidak cocok.');
     }
 
-    $stmt = $conn->prepare("SELECT password FROM users WHERE id_user = ?");
-    $stmt->bind_param("i", $id_user);
-    $stmt->execute();
-    $row = $stmt->get_result()->fetch_assoc();
+    $row = dbFetchOne($conn, "SELECT password FROM users WHERE id_user = ?", [$id_user]);
+    if (!$row) {
+        jsonResponse(false, 'Akun tidak ditemukan.');
+    }
 
     $validOld = password_verify($old_pass, $row['password']) || ($old_pass === '123456' && $row['password'] === '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi');
     if (!$validOld) {
@@ -29,9 +29,7 @@ if ($action === 'change_password') {
     }
 
     $hashed = password_hash($new_pass, PASSWORD_DEFAULT);
-    $upd = $conn->prepare("UPDATE users SET password = ? WHERE id_user = ?");
-    $upd->bind_param("si", $hashed, $id_user);
-    $upd->execute();
+    dbExecute($conn, "UPDATE users SET password = ? WHERE id_user = ?", [$hashed, $id_user]);
 
     jsonResponse(true, 'Password berhasil diperbarui!');
 }
@@ -62,19 +60,14 @@ if ($action === 'upload_photo') {
         mkdir($targetDir, 0777, true);
     }
 
-    $oldQ = $conn->prepare("SELECT foto_profil FROM users WHERE id_user = ?");
-    $oldQ->bind_param("i", $id_user);
-    $oldQ->execute();
-    $oldFile = $oldQ->get_result()->fetch_assoc()['foto_profil'] ?? '';
+    $oldRow = dbFetchOne($conn, "SELECT foto_profil FROM users WHERE id_user = ?", [$id_user]);
+    $oldFile = $oldRow['foto_profil'] ?? '';
     if ($oldFile && file_exists($targetDir . $oldFile)) {
         @unlink($targetDir . $oldFile);
     }
 
     if (move_uploaded_file($file['tmp_name'], $targetDir . $filename)) {
-        $upd = $conn->prepare("UPDATE users SET foto_profil = ? WHERE id_user = ?");
-        $upd->bind_param("si", $filename, $id_user);
-        $upd->execute();
-
+        dbExecute($conn, "UPDATE users SET foto_profil = ? WHERE id_user = ?", [$filename, $id_user]);
         jsonResponse(true, 'Foto profil berhasil diperbarui!', ['foto_url' => 'uploads/profiles/' . $filename]);
     } else {
         jsonResponse(false, 'Gagal menyimpan file ke folder uploads/profiles/.');
@@ -88,46 +81,35 @@ if ($action === 'update_contact') {
     $alamat = trim($_POST['alamat_lengkap'] ?? '');
 
     if ($nama_akun !== '') {
-        $uUpd = $conn->prepare("UPDATE users SET nama_akun = ? WHERE id_user = ?");
-        $uUpd->bind_param("si", $nama_akun, $id_user);
-        $uUpd->execute();
+        dbExecute($conn, "UPDATE users SET nama_akun = ? WHERE id_user = ?", [$nama_akun, $id_user]);
     }
 
     if ($role === 'super_admin') {
-        $upd = $conn->prepare("UPDATE super_admin SET no_hp = ?, email = ?, alamat_lengkap = ? WHERE id_user = ?");
-        $upd->bind_param("sssi", $no_hp, $email, $alamat, $id_user);
-        $upd->execute();
+        dbExecute($conn, "UPDATE super_admin SET no_hp = ?, email = ?, alamat_lengkap = ? WHERE id_user = ?", [$no_hp, $email, $alamat, $id_user]);
     } elseif ($role === 'admin_tu') {
-        $upd = $conn->prepare("UPDATE admin_tu SET no_hp = ?, email = ?, alamat_lengkap = ? WHERE id_user = ?");
-        $upd->bind_param("sssi", $no_hp, $email, $alamat, $id_user);
-        $upd->execute();
+        dbExecute($conn, "UPDATE admin_tu SET no_hp = ?, email = ?, alamat_lengkap = ? WHERE id_user = ?", [$no_hp, $email, $alamat, $id_user]);
     } elseif ($role === 'guru') {
-        $upd = $conn->prepare("UPDATE guru SET no_hp = ?, email = ?, alamat_lengkap = ? WHERE id_user = ?");
-        $upd->bind_param("sssi", $no_hp, $email, $alamat, $id_user);
-        $upd->execute();
+        dbExecute($conn, "UPDATE guru SET no_hp = ?, email = ?, alamat_lengkap = ? WHERE id_user = ?", [$no_hp, $email, $alamat, $id_user]);
     } elseif ($role === 'siswa_ortu') {
         $no_hp_ortu = trim($_POST['no_hp_ortu'] ?? '');
         $email_ortu = trim($_POST['email_ortu'] ?? '');
-        $upd = $conn->prepare("UPDATE siswa SET no_hp_siswa = ?, email_siswa = ?, no_hp_ortu = ?, email_ortu = ?, alamat_lengkap = ? WHERE id_user = ?");
-        $upd->bind_param("sssssi", $no_hp, $email, $no_hp_ortu, $email_ortu, $alamat, $id_user);
-        $upd->execute();
+        dbExecute(
+            $conn,
+            "UPDATE siswa SET no_hp_siswa = ?, email_siswa = ?, no_hp_ortu = ?, email_ortu = ?, alamat_lengkap = ? WHERE id_user = ?",
+            [$no_hp, $email, $no_hp_ortu, $email_ortu, $alamat, $id_user]
+        );
     }
     jsonResponse(true, 'Nama akun & informasi kontak profil berhasil diperbarui.');
 }
 
 if ($action === 'get_notifications') {
-    $st = $conn->prepare("SELECT * FROM notifikasi WHERE id_user_tujuan = ? ORDER BY created_at DESC LIMIT 50");
-    $st->bind_param("i", $id_user);
-    $st->execute();
-    jsonResponse(true, 'Notifikasi dimuat.', ['items' => $st->get_result()->fetch_all(MYSQLI_ASSOC)]);
+    $items = dbFetchAll($conn, "SELECT * FROM notifikasi WHERE id_user_tujuan = ? ORDER BY created_at DESC LIMIT 50", [$id_user]);
+    jsonResponse(true, 'Notifikasi dimuat.', ['items' => $items]);
 }
 
 if ($action === 'mark_notifications_read') {
-    $st = $conn->prepare("UPDATE notifikasi SET dibaca = 1 WHERE id_user_tujuan = ?");
-    $st->bind_param("i", $id_user);
-    $st->execute();
+    dbExecute($conn, "UPDATE notifikasi SET dibaca = TRUE WHERE id_user_tujuan = ?", [$id_user]);
     jsonResponse(true, 'Semua notifikasi ditandai dibaca.');
 }
 
 jsonResponse(false, 'Aksi profil tidak dikenali.');
-?>

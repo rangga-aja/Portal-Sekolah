@@ -1,6 +1,7 @@
 <?php
 /**
  * Lapisan Keamanan, RBAC, CSRF, & Helper Akademik SMKS Raksana 1 Medan
+ * Versi PDO PostgreSQL
  */
 
 function getCsrfToken(): string {
@@ -40,23 +41,27 @@ function requireRole(array $allowedRoles): string {
     return $role;
 }
 
-function getActivePeriod(mysqli $conn): array {
+function getActivePeriod(PDO $conn): array {
     $sql = "SELECT ta.id_tahun_ajaran, ta.nama_tahun, ta.tanggal_mulai, ta.tanggal_selesai,
                    s.id_semester, s.nama_semester
             FROM tahun_ajaran ta
             JOIN semester s ON s.id_tahun_ajaran = ta.id_tahun_ajaran
-            WHERE ta.status_aktif = 1 AND s.status_aktif = 1
+            WHERE ta.status_aktif = TRUE AND s.status_aktif = TRUE
             ORDER BY ta.id_tahun_ajaran DESC, s.id_semester DESC
             LIMIT 1";
-    $row = $conn->query($sql)->fetch_assoc();
+    $row = dbFetchOne($conn, $sql);
     if ($row) {
         return $row;
     }
-    $fallback = $conn->query("SELECT ta.id_tahun_ajaran, ta.nama_tahun, ta.tanggal_mulai, ta.tanggal_selesai,
-                                     s.id_semester, s.nama_semester
-                              FROM tahun_ajaran ta
-                              JOIN semester s ON s.id_tahun_ajaran = ta.id_tahun_ajaran
-                              ORDER BY ta.id_tahun_ajaran DESC, s.id_semester ASC LIMIT 1")->fetch_assoc();
+    $fallback = dbFetchOne(
+        $conn,
+        "SELECT ta.id_tahun_ajaran, ta.nama_tahun, ta.tanggal_mulai, ta.tanggal_selesai,
+                s.id_semester, s.nama_semester
+         FROM tahun_ajaran ta
+         JOIN semester s ON s.id_tahun_ajaran = ta.id_tahun_ajaran
+         ORDER BY ta.id_tahun_ajaran DESC, s.id_semester ASC
+         LIMIT 1"
+    );
     return $fallback ?: [
         'id_tahun_ajaran' => 1,
         'nama_tahun'      => SCHOOL_ACADEMIC_YEAR,
@@ -65,45 +70,41 @@ function getActivePeriod(mysqli $conn): array {
     ];
 }
 
-function getGuruByUser(mysqli $conn, int $idUser): ?array {
-    $stmt = $conn->prepare("SELECT * FROM guru WHERE id_user = ? LIMIT 1");
-    $stmt->bind_param("i", $idUser);
-    $stmt->execute();
-    $row = $stmt->get_result()->fetch_assoc();
-    return $row ?: null;
+function getGuruByUser(PDO $conn, int $idUser): ?array {
+    return dbFetchOne($conn, "SELECT * FROM guru WHERE id_user = ? LIMIT 1", [$idUser]);
 }
 
-function getActiveWaliKelas(mysqli $conn, int $idGuru, ?int $idSemester = null): ?array {
+function getActiveWaliKelas(PDO $conn, int $idGuru, ?int $idSemester = null): ?array {
     if ($idSemester === null) {
         $period = getActivePeriod($conn);
         $idSemester = (int)$period['id_semester'];
     }
-    $stmt = $conn->prepare("SELECT pwk.*, k.tingkat, k.jurusan, k.nama_kelas, k.nominal_spp_pokok, k.nominal_praktikum,
-                                   ta.nama_tahun, sem.nama_semester
-                            FROM penugasan_wali_kelas pwk
-                            JOIN kelas k ON k.id_kelas = pwk.id_kelas
-                            JOIN tahun_ajaran ta ON ta.id_tahun_ajaran = pwk.id_tahun_ajaran
-                            JOIN semester sem ON sem.id_semester = pwk.id_semester
-                            WHERE pwk.id_guru = ? AND pwk.id_semester = ? AND pwk.status_aktif = 1
-                            LIMIT 1");
-    $stmt->bind_param("ii", $idGuru, $idSemester);
-    $stmt->execute();
-    $row = $stmt->get_result()->fetch_assoc();
-    return $row ?: null;
+    return dbFetchOne(
+        $conn,
+        "SELECT pwk.*, k.tingkat, k.jurusan, k.nama_kelas, k.nominal_spp_pokok, k.nominal_praktikum,
+                ta.nama_tahun, sem.nama_semester
+         FROM penugasan_wali_kelas pwk
+         JOIN kelas k ON k.id_kelas = pwk.id_kelas
+         JOIN tahun_ajaran ta ON ta.id_tahun_ajaran = pwk.id_tahun_ajaran
+         JOIN semester sem ON sem.id_semester = pwk.id_semester
+         WHERE pwk.id_guru = ? AND pwk.id_semester = ? AND pwk.status_aktif = TRUE
+         LIMIT 1",
+        [$idGuru, $idSemester]
+    );
 }
 
-function requireGuruContext(mysqli $conn): array {
+function requireGuruContext(PDO $conn): array {
     requireRole(['guru']);
     $idUser = (int)$_SESSION['id_user'];
     $guru = getGuruByUser($conn, $idUser);
-    if (!$guru || (int)$guru['status_aktif'] !== 1) {
+    if (!$guru || !(bool)$guru['status_aktif']) {
         http_response_code(403);
         jsonResponse(false, 'Data guru tidak ditemukan atau berstatus nonaktif.');
     }
     return $guru;
 }
 
-function requireWaliKelasContext(mysqli $conn): array {
+function requireWaliKelasContext(PDO $conn): array {
     $guru = requireGuruContext($conn);
     $wali = getActiveWaliKelas($conn, (int)$guru['id_guru']);
     if (!$wali) {
@@ -113,19 +114,20 @@ function requireWaliKelasContext(mysqli $conn): array {
     return ['guru' => $guru, 'wali' => $wali];
 }
 
-function requireGuruPenugasan(mysqli $conn, int $idGuru, int $idPenugasan): array {
-    $stmt = $conn->prepare("SELECT pg.*, k.nama_kelas, k.jurusan, k.tingkat, m.kode_mapel, m.nama_mapel, m.kkm,
-                                   ta.nama_tahun, sem.nama_semester
-                            FROM penugasan_guru pg
-                            JOIN kelas k ON k.id_kelas = pg.id_kelas
-                            JOIN mata_pelajaran m ON m.id_mapel = pg.id_mapel
-                            JOIN tahun_ajaran ta ON ta.id_tahun_ajaran = pg.id_tahun_ajaran
-                            JOIN semester sem ON sem.id_semester = pg.id_semester
-                            WHERE pg.id_penugasan = ? AND pg.id_guru = ? AND pg.status_aktif = 1
-                            LIMIT 1");
-    $stmt->bind_param("ii", $idPenugasan, $idGuru);
-    $stmt->execute();
-    $row = $stmt->get_result()->fetch_assoc();
+function requireGuruPenugasan(PDO $conn, int $idGuru, int $idPenugasan): array {
+    $row = dbFetchOne(
+        $conn,
+        "SELECT pg.*, k.nama_kelas, k.jurusan, k.tingkat, m.kode_mapel, m.nama_mapel, m.kkm,
+                ta.nama_tahun, sem.nama_semester
+         FROM penugasan_guru pg
+         JOIN kelas k ON k.id_kelas = pg.id_kelas
+         JOIN mata_pelajaran m ON m.id_mapel = pg.id_mapel
+         JOIN tahun_ajaran ta ON ta.id_tahun_ajaran = pg.id_tahun_ajaran
+         JOIN semester sem ON sem.id_semester = pg.id_semester
+         WHERE pg.id_penugasan = ? AND pg.id_guru = ? AND pg.status_aktif = TRUE
+         LIMIT 1",
+        [$idPenugasan, $idGuru]
+    );
     if (!$row) {
         http_response_code(403);
         jsonResponse(false, 'Akses ditolak. Penugasan mengajar tidak ditemukan atau bukan milik Anda.');
@@ -133,25 +135,28 @@ function requireGuruPenugasan(mysqli $conn, int $idGuru, int $idPenugasan): arra
     return $row;
 }
 
-function getSiswaByUser(mysqli $conn, int $idUser): ?array {
-    $stmt = $conn->prepare("SELECT s.*, k.tingkat, k.jurusan, k.nama_kelas, k.nominal_spp_pokok, k.nominal_praktikum
-                            FROM siswa s
-                            JOIN kelas k ON k.id_kelas = s.id_kelas
-                            WHERE s.id_user = ? LIMIT 1");
-    $stmt->bind_param("i", $idUser);
-    $stmt->execute();
-    $row = $stmt->get_result()->fetch_assoc();
-    return $row ?: null;
+function getSiswaByUser(PDO $conn, int $idUser): ?array {
+    return dbFetchOne(
+        $conn,
+        "SELECT s.*, k.tingkat, k.jurusan, k.nama_kelas, k.nominal_spp_pokok, k.nominal_praktikum
+         FROM siswa s
+         JOIN kelas k ON k.id_kelas = s.id_kelas
+         WHERE s.id_user = ?
+         LIMIT 1",
+        [$idUser]
+    );
 }
 
-function sendNotification(mysqli $conn, int $idUserTujuan, string $pengirim, string $kategori, string $judul, string $pesan): void {
+function sendNotification(PDO $conn, int $idUserTujuan, string $pengirim, string $kategori, string $judul, string $pesan): void {
     $allowedKat = ['Akademik', 'SPP', 'Tugas', 'Nilai', 'Umum'];
     if (!in_array($kategori, $allowedKat, true)) {
         $kategori = 'Umum';
     }
-    $stmt = $conn->prepare("INSERT INTO notifikasi (id_user_tujuan, pengirim, kategori, judul, pesan) VALUES (?, ?, ?, ?, ?)");
-    $stmt->bind_param("issss", $idUserTujuan, $pengirim, $kategori, $judul, $pesan);
-    $stmt->execute();
+    dbExecute(
+        $conn,
+        "INSERT INTO notifikasi (id_user_tujuan, pengirim, kategori, judul, pesan) VALUES (?, ?, ?, ?, ?)",
+        [$idUserTujuan, $pengirim, $kategori, $judul, $pesan]
+    );
 }
 
 function validateAndStoreAttachment(array $file, string $subdir, int $maxMb = 5): array {
@@ -212,14 +217,11 @@ function getDefaultGradeWeights(): array {
     ];
 }
 
-function getPenugasanWeightsAndKkm(mysqli $conn, int $idPenugasan, float $fallbackKkm = 75.0): array {
+function getPenugasanWeightsAndKkm(PDO $conn, int $idPenugasan, float $fallbackKkm = 75.0): array {
     $weights = getDefaultGradeWeights();
     $kkm = $fallbackKkm;
-    $stmt = $conn->prepare("SELECT nama_kategori, bobot, kkm FROM kategori_penilaian WHERE id_penugasan = ?");
-    $stmt->bind_param("i", $idPenugasan);
-    $stmt->execute();
-    $res = $stmt->get_result();
-    while ($r = $res->fetch_assoc()) {
+    $rows = dbFetchAll($conn, "SELECT nama_kategori, bobot, kkm FROM kategori_penilaian WHERE id_penugasan = ?", [$idPenugasan]);
+    foreach ($rows as $r) {
         $weights[$r['nama_kategori']] = (float)$r['bobot'];
         $kkm = (float)$r['kkm'];
     }
@@ -272,4 +274,3 @@ function computeGradeResult(array $scores, array $weights, float $kkm, ?float $r
         'predikat'          => $predikat,
     ];
 }
-?>

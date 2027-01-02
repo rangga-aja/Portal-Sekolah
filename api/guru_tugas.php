@@ -14,15 +14,18 @@ if ($action === 'submit_tugas') {
         jsonResponse(false, 'Hanya akun Siswa yang dapat mengumpulkan tugas.');
     }
     $siswa = getSiswaByUser($conn, $idUser);
-    if (!$siswa) jsonResponse(false, 'Data siswa tidak ditemukan.');
+    if (!$siswa) {
+        jsonResponse(false, 'Data siswa tidak ditemukan.');
+    }
 
     $id_tugas = (int)($_POST['id_tugas'] ?? 0);
     $catatan = trim($_POST['catatan_siswa'] ?? '');
 
-    $tStmt = $conn->prepare("SELECT * FROM tugas WHERE id_tugas = ? AND id_kelas = ? AND status_aktif = 1 LIMIT 1");
-    $tStmt->bind_param("ii", $id_tugas, $siswa['id_kelas']);
-    $tStmt->execute();
-    $tugas = $tStmt->get_result()->fetch_assoc();
+    $tugas = dbFetchOne(
+        $conn,
+        "SELECT * FROM tugas WHERE id_tugas = ? AND id_kelas = ? AND status_aktif = TRUE LIMIT 1",
+        [$id_tugas, (int)$siswa['id_kelas']]
+    );
     if (!$tugas) {
         http_response_code(403);
         jsonResponse(false, 'Tugas tidak ditemukan, sudah dinonaktifkan, atau bukan untuk kelas Anda.');
@@ -42,16 +45,17 @@ if ($action === 'submit_tugas') {
         jsonResponse(false, 'Unggah file jawaban atau isi catatan jawaban terlebih dahulu.');
     }
 
-    $sql = "INSERT INTO pengumpulan_tugas (id_tugas, id_siswa, catatan_siswa, file_jawaban, nama_file_asli, waktu_kumpul, status_nilai)
-            VALUES (?, ?, ?, ?, ?, NOW(), 'Belum Dinilai')
-            ON DUPLICATE KEY UPDATE
-              catatan_siswa = VALUES(catatan_siswa),
-              file_jawaban = COALESCE(VALUES(file_jawaban), file_jawaban),
-              nama_file_asli = COALESCE(VALUES(nama_file_asli), nama_file_asli),
-              waktu_kumpul = NOW()";
-    $stmt = $conn->prepare($sql);
-    $stmt->bind_param("iisss", $id_tugas, $siswa['id_siswa'], $catatan, $storedFile, $origName);
-    $stmt->execute();
+    dbExecute(
+        $conn,
+        "INSERT INTO pengumpulan_tugas (id_tugas, id_siswa, catatan_siswa, file_jawaban, nama_file_asli, waktu_kumpul, status_nilai)
+         VALUES (?, ?, ?, ?, ?, NOW(), 'Belum Dinilai')
+         ON CONFLICT (id_tugas, id_siswa) DO UPDATE SET
+           catatan_siswa = EXCLUDED.catatan_siswa,
+           file_jawaban = COALESCE(EXCLUDED.file_jawaban, pengumpulan_tugas.file_jawaban),
+           nama_file_asli = COALESCE(EXCLUDED.nama_file_asli, pengumpulan_tugas.nama_file_asli),
+           waktu_kumpul = NOW()",
+        [$id_tugas, (int)$siswa['id_siswa'], $catatan, $storedFile, $origName]
+    );
 
     jsonResponse(true, 'Jawaban tugas berhasil dikumpulkan.');
 }
@@ -63,39 +67,37 @@ $idGuru = (int)$guru['id_guru'];
 if ($action === 'list_guru') {
     $id_penugasan = (int)($_GET['id_penugasan'] ?? 0);
     $where = "t.id_guru = ?";
-    $types = "i";
     $params = [$idGuru];
     if ($id_penugasan > 0) {
         $where .= " AND t.id_penugasan = ?";
-        $types .= "i";
         $params[] = $id_penugasan;
     }
 
-    $tSql = "SELECT t.*, k.nama_kelas, m.kode_mapel, m.nama_mapel,
-                    (SELECT COUNT(*) FROM siswa s WHERE s.id_kelas = t.id_kelas) AS total_siswa,
-                    (SELECT COUNT(*) FROM pengumpulan_tugas pt WHERE pt.id_tugas = t.id_tugas) AS jml_kumpul,
-                    (SELECT COUNT(*) FROM pengumpulan_tugas pt WHERE pt.id_tugas = t.id_tugas AND pt.status_nilai = 'Belum Dinilai') AS belum_dinilai
-             FROM tugas t
-             JOIN kelas k ON k.id_kelas = t.id_kelas
-             JOIN mata_pelajaran m ON m.id_mapel = t.id_mapel
-             WHERE $where
-             ORDER BY t.status_aktif DESC, t.deadline DESC";
-    $st1 = $conn->prepare($tSql);
-    $st1->bind_param($types, ...$params);
-    $st1->execute();
-    $tugasList = $st1->get_result()->fetch_all(MYSQLI_ASSOC);
+    $tugasList = dbFetchAll(
+        $conn,
+        "SELECT t.*, k.nama_kelas, m.kode_mapel, m.nama_mapel,
+                (SELECT COUNT(*) FROM siswa s WHERE s.id_kelas = t.id_kelas) AS total_siswa,
+                (SELECT COUNT(*) FROM pengumpulan_tugas pt WHERE pt.id_tugas = t.id_tugas) AS jml_kumpul,
+                (SELECT COUNT(*) FROM pengumpulan_tugas pt WHERE pt.id_tugas = t.id_tugas AND pt.status_nilai = 'Belum Dinilai') AS belum_dinilai
+         FROM tugas t
+         JOIN kelas k ON k.id_kelas = t.id_kelas
+         JOIN mata_pelajaran m ON m.id_mapel = t.id_mapel
+         WHERE $where
+         ORDER BY t.status_aktif DESC, t.deadline DESC",
+        $params
+    );
 
     $mWhere = str_replace('t.', 'mp.', $where);
-    $mSql = "SELECT mp.*, k.nama_kelas, m.kode_mapel, m.nama_mapel
-             FROM materi_pembelajaran mp
-             JOIN kelas k ON k.id_kelas = mp.id_kelas
-             JOIN mata_pelajaran m ON m.id_mapel = mp.id_mapel
-             WHERE $mWhere
-             ORDER BY mp.created_at DESC";
-    $st2 = $conn->prepare($mSql);
-    $st2->bind_param($types, ...$params);
-    $st2->execute();
-    $materiList = $st2->get_result()->fetch_all(MYSQLI_ASSOC);
+    $materiList = dbFetchAll(
+        $conn,
+        "SELECT mp.*, k.nama_kelas, m.kode_mapel, m.nama_mapel
+         FROM materi_pembelajaran mp
+         JOIN kelas k ON k.id_kelas = mp.id_kelas
+         JOIN mata_pelajaran m ON m.id_mapel = mp.id_mapel
+         WHERE $mWhere
+         ORDER BY mp.created_at DESC",
+        $params
+    );
 
     jsonResponse(true, 'Daftar tugas & materi dimuat.', [
         'tugas'  => $tugasList,
@@ -109,7 +111,9 @@ if ($action === 'save_tugas') {
     $judul = trim($_POST['judul'] ?? '');
     $deskripsi = trim($_POST['deskripsi'] ?? '');
     $deadline = str_replace('T', ' ', trim($_POST['deadline'] ?? ''));
-    if (strlen($deadline) === 16) $deadline .= ':00';
+    if (strlen($deadline) === 16) {
+        $deadline .= ':00';
+    }
 
     if ($judul === '' || $deskripsi === '' || $deadline === '') {
         jsonResponse(false, 'Judul, deskripsi, dan deadline tugas wajib diisi.');
@@ -129,33 +133,36 @@ if ($action === 'save_tugas') {
     }
 
     if ($id_tugas > 0) {
-        $cek = $conn->prepare("SELECT id_tugas FROM tugas WHERE id_tugas = ? AND id_guru = ?");
-        $cek->bind_param("ii", $id_tugas, $idGuru);
-        $cek->execute();
-        if ($cek->get_result()->num_rows === 0) {
+        $cek = dbFetchOne($conn, "SELECT id_tugas FROM tugas WHERE id_tugas = ? AND id_guru = ?", [$id_tugas, $idGuru]);
+        if (!$cek) {
             http_response_code(403);
             jsonResponse(false, 'Tugas bukan milik Anda.');
         }
         if ($stored !== null) {
-            $upd = $conn->prepare("UPDATE tugas SET id_penugasan=?, id_kelas=?, id_mapel=?, judul=?, deskripsi=?, deadline=?, lampiran_file=?, lampiran_nama=? WHERE id_tugas=?");
-            $upd->bind_param("iiisssssi", $id_penugasan, $pg['id_kelas'], $pg['id_mapel'], $judul, $deskripsi, $deadline, $stored, $orig, $id_tugas);
+            dbExecute(
+                $conn,
+                "UPDATE tugas SET id_penugasan = ?, id_kelas = ?, id_mapel = ?, judul = ?, deskripsi = ?, deadline = ?, lampiran_file = ?, lampiran_nama = ? WHERE id_tugas = ?",
+                [$id_penugasan, (int)$pg['id_kelas'], (int)$pg['id_mapel'], $judul, $deskripsi, $deadline, $stored, $orig, $id_tugas]
+            );
         } else {
-            $upd = $conn->prepare("UPDATE tugas SET id_penugasan=?, id_kelas=?, id_mapel=?, judul=?, deskripsi=?, deadline=? WHERE id_tugas=?");
-            $upd->bind_param("iiisssi", $id_penugasan, $pg['id_kelas'], $pg['id_mapel'], $judul, $deskripsi, $deadline, $id_tugas);
+            dbExecute(
+                $conn,
+                "UPDATE tugas SET id_penugasan = ?, id_kelas = ?, id_mapel = ?, judul = ?, deskripsi = ?, deadline = ? WHERE id_tugas = ?",
+                [$id_penugasan, (int)$pg['id_kelas'], (int)$pg['id_mapel'], $judul, $deskripsi, $deadline, $id_tugas]
+            );
         }
-        $upd->execute();
         jsonResponse(true, 'Tugas berhasil diperbarui.');
     } else {
-        $ins = $conn->prepare("INSERT INTO tugas (id_penugasan, id_guru, id_kelas, id_mapel, judul, deskripsi, lampiran_file, lampiran_nama, deadline, status_aktif) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)");
-        $ins->bind_param("iiiisssss", $id_penugasan, $idGuru, $pg['id_kelas'], $pg['id_mapel'], $judul, $deskripsi, $stored, $orig, $deadline);
-        $ins->execute();
-        $newId = $conn->insert_id;
+        $tRow = dbFetchOne(
+            $conn,
+            "INSERT INTO tugas (id_penugasan, id_guru, id_kelas, id_mapel, judul, deskripsi, lampiran_file, lampiran_nama, deadline, status_aktif)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE)
+             RETURNING id_tugas",
+            [$id_penugasan, $idGuru, (int)$pg['id_kelas'], (int)$pg['id_mapel'], $judul, $deskripsi, $stored, $orig, $deadline]
+        );
+        $newId = (int)$tRow['id_tugas'];
 
-        // Kirim notifikasi ke semua siswa di kelas tersebut
-        $sList = $conn->prepare("SELECT id_user FROM siswa WHERE id_kelas = ?");
-        $sList->bind_param("i", $pg['id_kelas']);
-        $sList->execute();
-        foreach ($sList->get_result()->fetch_all(MYSQLI_ASSOC) as $s) {
+        foreach (dbFetchAll($conn, "SELECT id_user FROM siswa WHERE id_kelas = ?", [(int)$pg['id_kelas']]) as $s) {
             sendNotification($conn, (int)$s['id_user'], $guru['nama_lengkap'], 'Tugas', 'Tugas Baru: ' . $judul, "Tugas mata pelajaran {$pg['nama_mapel']} telah diterbitkan. Batas pengumpulan: {$deadline}.");
         }
         jsonResponse(true, 'Tugas baru berhasil diterbitkan.', ['id_tugas' => $newId]);
@@ -164,36 +171,39 @@ if ($action === 'save_tugas') {
 
 if ($action === 'toggle_tugas') {
     $id_tugas = (int)($_POST['id_tugas'] ?? 0);
-    $status = (int)($_POST['status_aktif'] ?? 0) === 1 ? 1 : 0;
-    $upd = $conn->prepare("UPDATE tugas SET status_aktif = ? WHERE id_tugas = ? AND id_guru = ?");
-    $upd->bind_param("iii", $status, $id_tugas, $idGuru);
-    $upd->execute();
+    $status = (int)($_POST['status_aktif'] ?? 0) === 1;
+    dbExecute($conn, "UPDATE tugas SET status_aktif = ? WHERE id_tugas = ? AND id_guru = ?", [$status, $id_tugas, $idGuru]);
     jsonResponse(true, $status ? 'Tugas diaktifkan kembali.' : 'Tugas dinonaktifkan.');
 }
 
 if ($action === 'list_submissions') {
     $id_tugas = (int)($_GET['id_tugas'] ?? 0);
-    $tStmt = $conn->prepare("SELECT t.*, k.nama_kelas, m.nama_mapel FROM tugas t JOIN kelas k ON k.id_kelas=t.id_kelas JOIN mata_pelajaran m ON m.id_mapel=t.id_mapel WHERE t.id_tugas = ? AND t.id_guru = ? LIMIT 1");
-    $tStmt->bind_param("ii", $id_tugas, $idGuru);
-    $tStmt->execute();
-    $tugas = $tStmt->get_result()->fetch_assoc();
+    $tugas = dbFetchOne(
+        $conn,
+        "SELECT t.*, k.nama_kelas, m.nama_mapel
+         FROM tugas t
+         JOIN kelas k ON k.id_kelas = t.id_kelas
+         JOIN mata_pelajaran m ON m.id_mapel = t.id_mapel
+         WHERE t.id_tugas = ? AND t.id_guru = ?
+         LIMIT 1",
+        [$id_tugas, $idGuru]
+    );
     if (!$tugas) {
         http_response_code(403);
         jsonResponse(false, 'Tugas tidak ditemukan atau bukan milik Anda.');
     }
 
-    $stmt = $conn->prepare("
-        SELECT s.id_siswa, s.nis, s.nama_lengkap,
-               pt.id_pengumpulan, pt.catatan_siswa, pt.file_jawaban, pt.nama_file_asli,
-               pt.waktu_kumpul, pt.nilai, pt.feedback_guru, pt.status_nilai, pt.publikasi_nilai
-        FROM siswa s
-        LEFT JOIN pengumpulan_tugas pt ON pt.id_siswa = s.id_siswa AND pt.id_tugas = ?
-        WHERE s.id_kelas = ?
-        ORDER BY (pt.id_pengumpulan IS NULL) ASC, s.nama_lengkap ASC
-    ");
-    $stmt->bind_param("ii", $id_tugas, $tugas['id_kelas']);
-    $stmt->execute();
-    $rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    $rows = dbFetchAll(
+        $conn,
+        "SELECT s.id_siswa, s.nis, s.nama_lengkap,
+                pt.id_pengumpulan, pt.catatan_siswa, pt.file_jawaban, pt.nama_file_asli,
+                pt.waktu_kumpul, pt.nilai, pt.feedback_guru, pt.status_nilai, pt.publikasi_nilai
+         FROM siswa s
+         LEFT JOIN pengumpulan_tugas pt ON pt.id_siswa = s.id_siswa AND pt.id_tugas = ?
+         WHERE s.id_kelas = ?
+         ORDER BY CASE WHEN pt.id_pengumpulan IS NULL THEN 1 ELSE 0 END ASC, s.nama_lengkap ASC",
+        [$id_tugas, (int)$tugas['id_kelas']]
+    );
 
     jsonResponse(true, 'Daftar pengumpulan tugas dimuat.', ['tugas' => $tugas, 'submissions' => $rows]);
 }
@@ -202,32 +212,36 @@ if ($action === 'grade_submission') {
     $id_pengumpulan = (int)($_POST['id_pengumpulan'] ?? 0);
     $nilai = $_POST['nilai'] ?? '';
     $feedback = trim($_POST['feedback_guru'] ?? '');
-    $publikasi = (int)($_POST['publikasi_nilai'] ?? 1) === 1 ? 1 : 0;
+    $publikasi = (int)($_POST['publikasi_nilai'] ?? 1) === 1;
 
     if (!is_numeric($nilai) || (float)$nilai < 0 || (float)$nilai > 100) {
         jsonResponse(false, 'Nilai tugas harus berada di rentang 0 sampai 100.');
     }
     $nilaiF = round((float)$nilai, 2);
 
-    $cek = $conn->prepare("SELECT pt.id_pengumpulan, s.id_user, t.judul, m.nama_mapel
-                           FROM pengumpulan_tugas pt
-                           JOIN tugas t ON t.id_tugas = pt.id_tugas
-                           JOIN mata_pelajaran m ON m.id_mapel = t.id_mapel
-                           JOIN siswa s ON s.id_siswa = pt.id_siswa
-                           WHERE pt.id_pengumpulan = ? AND t.id_guru = ? LIMIT 1");
-    $cek->bind_param("ii", $id_pengumpulan, $idGuru);
-    $cek->execute();
-    $info = $cek->get_result()->fetch_assoc();
+    $info = dbFetchOne(
+        $conn,
+        "SELECT pt.id_pengumpulan, s.id_user, t.judul, m.nama_mapel
+         FROM pengumpulan_tugas pt
+         JOIN tugas t ON t.id_tugas = pt.id_tugas
+         JOIN mata_pelajaran m ON m.id_mapel = t.id_mapel
+         JOIN siswa s ON s.id_siswa = pt.id_siswa
+         WHERE pt.id_pengumpulan = ? AND t.id_guru = ?
+         LIMIT 1",
+        [$id_pengumpulan, $idGuru]
+    );
     if (!$info) {
         http_response_code(403);
         jsonResponse(false, 'Data pengumpulan tidak ditemukan atau bukan milik Anda.');
     }
 
-    $upd = $conn->prepare("UPDATE pengumpulan_tugas SET nilai=?, feedback_guru=?, status_nilai='Dinilai', publikasi_nilai=?, dinilai_pada=NOW() WHERE id_pengumpulan=?");
-    $upd->bind_param("dsii", $nilaiF, $feedback, $publikasi, $id_pengumpulan);
-    $upd->execute();
+    dbExecute(
+        $conn,
+        "UPDATE pengumpulan_tugas SET nilai = ?, feedback_guru = ?, status_nilai = 'Dinilai', publikasi_nilai = ?, dinilai_pada = NOW() WHERE id_pengumpulan = ?",
+        [$nilaiF, $feedback, $publikasi, $id_pengumpulan]
+    );
 
-    if ($publikasi === 1) {
+    if ($publikasi) {
         sendNotification($conn, (int)$info['id_user'], $guru['nama_lengkap'], 'Nilai', 'Nilai Tugas: ' . $info['judul'], "Tugas {$info['judul']} ({$info['nama_mapel']}) telah dinilai: {$nilaiF}. Feedback: " . ($feedback ?: '-'));
     }
     jsonResponse(true, 'Nilai & feedback tugas berhasil disimpan.');
@@ -254,19 +268,19 @@ if ($action === 'save_materi') {
         }
     }
 
-    $ins = $conn->prepare("INSERT INTO materi_pembelajaran (id_penugasan, id_guru, id_kelas, id_mapel, judul, deskripsi, lampiran_file, lampiran_nama, status_aktif) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)");
-    $ins->bind_param("iiiissss", $id_penugasan, $idGuru, $pg['id_kelas'], $pg['id_mapel'], $judul, $deskripsi, $stored, $orig);
-    $ins->execute();
+    dbExecute(
+        $conn,
+        "INSERT INTO materi_pembelajaran (id_penugasan, id_guru, id_kelas, id_mapel, judul, deskripsi, lampiran_file, lampiran_nama, status_aktif)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE)",
+        [$id_penugasan, $idGuru, (int)$pg['id_kelas'], (int)$pg['id_mapel'], $judul, $deskripsi, $stored, $orig]
+    );
     jsonResponse(true, 'Materi pembelajaran berhasil dibagikan ke kelas.');
 }
 
 if ($action === 'delete_materi') {
     $id_materi = (int)($_POST['id_materi'] ?? 0);
-    $del = $conn->prepare("DELETE FROM materi_pembelajaran WHERE id_materi = ? AND id_guru = ?");
-    $del->bind_param("ii", $id_materi, $idGuru);
-    $del->execute();
+    dbExecute($conn, "DELETE FROM materi_pembelajaran WHERE id_materi = ? AND id_guru = ?", [$id_materi, $idGuru]);
     jsonResponse(true, 'Materi pembelajaran dihapus.');
 }
 
 jsonResponse(false, 'Endpoint Tugas & Materi tidak dikenali.');
-?>

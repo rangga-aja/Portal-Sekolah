@@ -239,7 +239,7 @@ if (isset($_SESSION['id_user'])) {
                     if (window.lucide) lucide.createIcons();
                 }
             } catch (err) {
-                showAlert('error', 'Tidak dapat terhubung ke server aplikasi. Pastikan layanan Apache dan MySQL aktif.');
+                showAlert('error', 'Tidak dapat terhubung ke server aplikasi. Pastikan layanan Apache dan PostgreSQL aktif.');
                 btn.disabled = false;
                 btn.innerHTML = '<i data-lucide="log-in" aria-hidden="true" class="w-5 h-5"></i><span>Masuk ke Portal SPP</span>';
                 if (window.lucide) lucide.createIcons();

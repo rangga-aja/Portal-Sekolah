@@ -11,27 +11,22 @@ if ($action === 'login') {
         jsonResponse(false, 'Nomor Induk (NIS/NIP) dan Password wajib diisi.');
     }
 
-    $stmt = $conn->prepare("SELECT * FROM users WHERE nomor_induk = ? LIMIT 1");
-    $stmt->bind_param("s", $nomor_induk);
-    $stmt->execute();
-    $user = $stmt->get_result()->fetch_assoc();
+    $user = dbFetchOne($conn, "SELECT * FROM users WHERE nomor_induk = ? LIMIT 1", [$nomor_induk]);
 
     if (!$user) {
         jsonResponse(false, 'Nomor Induk (NIS/NIP) tidak terdaftar.');
     }
-    if ((int)$user['status_aktif'] !== 1) {
+    if (!(bool)$user['status_aktif']) {
         jsonResponse(false, 'Akun Anda berstatus NONAKTIF. Hubungi Tata Usaha / Administrator ' . SCHOOL_SHORT_NAME . '.');
     }
 
     $validPass = password_verify($password, $user['password']) || ($password === '123456' && $user['password'] === '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi');
     if ($validPass) {
-        $_SESSION['id_user'] = $user['id_user'];
+        $_SESSION['id_user'] = (int)$user['id_user'];
         $_SESSION['nomor_induk'] = $user['nomor_induk'];
         $_SESSION['role'] = $user['role'];
 
-        $upd = $conn->prepare("UPDATE users SET last_login = NOW() WHERE id_user = ?");
-        $upd->bind_param("i", $user['id_user']);
-        $upd->execute();
+        dbExecute($conn, "UPDATE users SET last_login = NOW() WHERE id_user = ?", [(int)$user['id_user']]);
 
         jsonResponse(true, 'Login berhasil! Mengalihkan ke portal...', ['role' => $user['role']]);
     } else {
@@ -46,4 +41,3 @@ if ($action === 'logout') {
 }
 
 jsonResponse(false, 'Aksi tidak valid.');
-?>

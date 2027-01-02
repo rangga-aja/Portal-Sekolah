@@ -13,19 +13,18 @@ if ($action === 'load_grades') {
     $pg = requireGuruPenugasan($conn, $idGuru, $id_penugasan);
     $cfg = getPenugasanWeightsAndKkm($conn, $id_penugasan, (float)$pg['kkm']);
 
-    $stmt = $conn->prepare("
-        SELECT s.id_siswa, s.nis, s.nama_lengkap,
-               n.id_nilai, n.nilai_tugas, n.nilai_kuis, n.nilai_uh, n.nilai_praktikum,
-               n.nilai_uts, n.nilai_uas, n.nilai_akhir, n.nilai_remedial, n.nilai_final,
-               n.kkm, n.status_ketuntasan, n.catatan_perkembangan, n.status_publikasi, n.published_at
-        FROM siswa s
-        LEFT JOIN nilai_siswa n ON n.id_siswa = s.id_siswa AND n.id_penugasan = ?
-        WHERE s.id_kelas = ?
-        ORDER BY s.nama_lengkap ASC
-    ");
-    $stmt->bind_param("ii", $id_penugasan, $pg['id_kelas']);
-    $stmt->execute();
-    $rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    $rows = dbFetchAll(
+        $conn,
+        "SELECT s.id_siswa, s.nis, s.nama_lengkap,
+                n.id_nilai, n.nilai_tugas, n.nilai_kuis, n.nilai_uh, n.nilai_praktikum,
+                n.nilai_uts, n.nilai_uas, n.nilai_akhir, n.nilai_remedial, n.nilai_final,
+                n.kkm, n.status_ketuntasan, n.catatan_perkembangan, n.status_publikasi, n.published_at
+         FROM siswa s
+         LEFT JOIN nilai_siswa n ON n.id_siswa = s.id_siswa AND n.id_penugasan = ?
+         WHERE s.id_kelas = ?
+         ORDER BY s.nama_lengkap ASC",
+        [$id_penugasan, (int)$pg['id_kelas']]
+    );
 
     jsonResponse(true, 'Data nilai dimuat.', [
         'penugasan' => $pg,
@@ -57,30 +56,31 @@ if ($action === 'save_weights') {
         jsonResponse(false, "Total bobot penilaian harus tepat 100% (saat ini: {$sum}%).");
     }
 
-    $conn->begin_transaction();
+    $conn->beginTransaction();
     try {
-        $up = $conn->prepare("INSERT INTO kategori_penilaian (id_penugasan, nama_kategori, bobot, kkm) VALUES (?, ?, ?, ?)
-                              ON DUPLICATE KEY UPDATE bobot = VALUES(bobot), kkm = VALUES(kkm)");
+        $up = $conn->prepare(
+            "INSERT INTO kategori_penilaian (id_penugasan, nama_kategori, bobot, kkm)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT (id_penugasan, nama_kategori)
+             DO UPDATE SET bobot = EXCLUDED.bobot, kkm = EXCLUDED.kkm"
+        );
         foreach ($weights as $kat => $bobot) {
-            $up->bind_param("isdd", $id_penugasan, $kat, $bobot, $kkm);
-            $up->execute();
+            dbBindAndExecute($up, [$id_penugasan, $kat, $bobot, $kkm]);
         }
 
-        // Hitung ulang nilai eksisting untuk penugasan ini
-        $ex = $conn->prepare("SELECT * FROM nilai_siswa WHERE id_penugasan = ?");
-        $ex->bind_param("i", $id_penugasan);
-        $ex->execute();
-        $reUpd = $conn->prepare("UPDATE nilai_siswa SET nilai_akhir=?, nilai_final=?, kkm=?, status_ketuntasan=? WHERE id_nilai=?");
-        foreach ($ex->get_result()->fetch_all(MYSQLI_ASSOC) as $r) {
+        $exRows = dbFetchAll($conn, "SELECT * FROM nilai_siswa WHERE id_penugasan = ?", [$id_penugasan]);
+        $reUpd = $conn->prepare("UPDATE nilai_siswa SET nilai_akhir = ?, nilai_final = ?, kkm = ?, status_ketuntasan = ? WHERE id_nilai = ?");
+        foreach ($exRows as $r) {
             $calc = computeGradeResult($r, $weights, $kkm, $r['nilai_remedial'] !== null ? (float)$r['nilai_remedial'] : null);
-            $reUpd->bind_param("dddsi", $calc['nilai_akhir'], $calc['nilai_final'], $kkm, $calc['status_ketuntasan'], $r['id_nilai']);
-            $reUpd->execute();
+            dbBindAndExecute($reUpd, [$calc['nilai_akhir'], $calc['nilai_final'], $kkm, $calc['status_ketuntasan'], (int)$r['id_nilai']]);
         }
 
         $conn->commit();
         jsonResponse(true, 'Bobot penilaian & KKM berhasil diperbarui.');
     } catch (Throwable $e) {
-        $conn->rollback();
+        if ($conn->inTransaction()) {
+            $conn->rollBack();
+        }
         jsonResponse(false, 'Gagal menyimpan bobot penilaian.');
     }
 }
@@ -98,44 +98,58 @@ if ($action === 'save_grades') {
     $weights = $cfg['weights'];
     $kkm = (float)$cfg['kkm'];
 
-    // Validasi siswa valid di kelas tersebut
     $validSiswa = [];
-    $sv = $conn->prepare("SELECT id_siswa, id_user FROM siswa WHERE id_kelas = ?");
-    $sv->bind_param("i", $pg['id_kelas']);
-    $sv->execute();
-    foreach ($sv->get_result()->fetch_all(MYSQLI_ASSOC) as $s) {
+    foreach (dbFetchAll($conn, "SELECT id_siswa, id_user FROM siswa WHERE id_kelas = ?", [(int)$pg['id_kelas']]) as $s) {
         $validSiswa[(int)$s['id_siswa']] = (int)$s['id_user'];
     }
 
     $parseScore = function ($val): ?float {
-        if ($val === null || trim((string)$val) === '') return null;
-        if (!is_numeric($val)) throw new RuntimeException('Nilai harus berupa angka 0 sampai 100.');
+        if ($val === null || trim((string)$val) === '') {
+            return null;
+        }
+        if (!is_numeric($val)) {
+            throw new RuntimeException('Nilai harus berupa angka 0 sampai 100.');
+        }
         $f = round((float)$val, 2);
-        if ($f < 0 || $f > 100) throw new RuntimeException('Nilai harus berada di rentang 0 sampai 100.');
+        if ($f < 0 || $f > 100) {
+            throw new RuntimeException('Nilai harus berada di rentang 0 sampai 100.');
+        }
         return $f;
     };
 
-    $conn->begin_transaction();
+    $conn->beginTransaction();
     try {
         $sql = "INSERT INTO nilai_siswa
                 (id_penugasan, id_siswa, id_semester, nilai_tugas, nilai_kuis, nilai_uh, nilai_praktikum, nilai_uts, nilai_uas,
                  nilai_akhir, nilai_remedial, nilai_final, kkm, status_ketuntasan, catatan_perkembangan, status_publikasi, published_at, updated_by)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON DUPLICATE KEY UPDATE
-                  nilai_tugas=VALUES(nilai_tugas), nilai_kuis=VALUES(nilai_kuis), nilai_uh=VALUES(nilai_uh),
-                  nilai_praktikum=VALUES(nilai_praktikum), nilai_uts=VALUES(nilai_uts), nilai_uas=VALUES(nilai_uas),
-                  nilai_akhir=VALUES(nilai_akhir), nilai_remedial=VALUES(nilai_remedial), nilai_final=VALUES(nilai_final),
-                  kkm=VALUES(kkm), status_ketuntasan=VALUES(status_ketuntasan), catatan_perkembangan=VALUES(catatan_perkembangan),
-                  status_publikasi=VALUES(status_publikasi),
-                  published_at=IF(VALUES(status_publikasi)='Dipublikasikan', COALESCE(published_at, NOW()), published_at),
-                  updated_by=VALUES(updated_by)";
+                ON CONFLICT (id_penugasan, id_siswa) DO UPDATE SET
+                  nilai_tugas = EXCLUDED.nilai_tugas,
+                  nilai_kuis = EXCLUDED.nilai_kuis,
+                  nilai_uh = EXCLUDED.nilai_uh,
+                  nilai_praktikum = EXCLUDED.nilai_praktikum,
+                  nilai_uts = EXCLUDED.nilai_uts,
+                  nilai_uas = EXCLUDED.nilai_uas,
+                  nilai_akhir = EXCLUDED.nilai_akhir,
+                  nilai_remedial = EXCLUDED.nilai_remedial,
+                  nilai_final = EXCLUDED.nilai_final,
+                  kkm = EXCLUDED.kkm,
+                  status_ketuntasan = EXCLUDED.status_ketuntasan,
+                  catatan_perkembangan = EXCLUDED.catatan_perkembangan,
+                  status_publikasi = EXCLUDED.status_publikasi,
+                  published_at = CASE WHEN EXCLUDED.status_publikasi = 'Dipublikasikan'
+                                      THEN COALESCE(nilai_siswa.published_at, NOW())
+                                      ELSE nilai_siswa.published_at END,
+                  updated_by = EXCLUDED.updated_by";
         $stmt = $conn->prepare($sql);
         $pubTime = ($mode === 'Dipublikasikan') ? date('Y-m-d H:i:s') : null;
         $saved = 0;
 
         foreach ($rows as $r) {
             $sid = (int)($r['id_siswa'] ?? 0);
-            if (!isset($validSiswa[$sid])) continue;
+            if (!isset($validSiswa[$sid])) {
+                continue;
+            }
 
             $scores = [
                 'nilai_tugas'     => $parseScore($r['nilai_tugas'] ?? null),
@@ -150,11 +164,10 @@ if ($action === 'save_grades') {
 
             $calc = computeGradeResult($scores, $weights, $kkm, $remedial);
 
-            $stmt->bind_param(
-                "iiiddddddddddssssi",
+            dbBindAndExecute($stmt, [
                 $id_penugasan,
                 $sid,
-                $pg['id_semester'],
+                (int)$pg['id_semester'],
                 $scores['nilai_tugas'],
                 $scores['nilai_kuis'],
                 $scores['nilai_uh'],
@@ -169,9 +182,8 @@ if ($action === 'save_grades') {
                 $catatan,
                 $mode,
                 $pubTime,
-                $idUser
-            );
-            $stmt->execute();
+                $idUser,
+            ]);
             $saved++;
 
             if ($mode === 'Dipublikasikan' && $calc['nilai_final'] !== null) {
@@ -190,7 +202,9 @@ if ($action === 'save_grades') {
         $label = $mode === 'Dipublikasikan' ? 'disimpan & dipublikasikan ke Siswa/Orang Tua' : 'disimpan sebagai Draft (belum terlihat oleh Siswa)';
         jsonResponse(true, "Nilai untuk $saved siswa berhasil $label.");
     } catch (Throwable $e) {
-        $conn->rollback();
+        if ($conn->inTransaction()) {
+            $conn->rollBack();
+        }
         jsonResponse(false, $e->getMessage());
     }
 }
@@ -199,25 +213,24 @@ if ($action === 'export_csv') {
     $id_penugasan = (int)($_GET['id_penugasan'] ?? 0);
     $pg = requireGuruPenugasan($conn, $idGuru, $id_penugasan);
 
-    $stmt = $conn->prepare("
-        SELECT s.nis, s.nama_lengkap, n.nilai_tugas, n.nilai_kuis, n.nilai_uh, n.nilai_praktikum,
-               n.nilai_uts, n.nilai_uas, n.nilai_akhir, n.nilai_remedial, n.nilai_final,
-               n.kkm, n.status_ketuntasan, n.status_publikasi, n.catatan_perkembangan
-        FROM siswa s
-        LEFT JOIN nilai_siswa n ON n.id_siswa = s.id_siswa AND n.id_penugasan = ?
-        WHERE s.id_kelas = ?
-        ORDER BY s.nama_lengkap ASC
-    ");
-    $stmt->bind_param("ii", $id_penugasan, $pg['id_kelas']);
-    $stmt->execute();
-    $res = $stmt->get_result();
+    $stmt = dbExecute(
+        $conn,
+        "SELECT s.nis, s.nama_lengkap, n.nilai_tugas, n.nilai_kuis, n.nilai_uh, n.nilai_praktikum,
+                n.nilai_uts, n.nilai_uas, n.nilai_akhir, n.nilai_remedial, n.nilai_final,
+                n.kkm, n.status_ketuntasan, n.status_publikasi, n.catatan_perkembangan
+         FROM siswa s
+         LEFT JOIN nilai_siswa n ON n.id_siswa = s.id_siswa AND n.id_penugasan = ?
+         WHERE s.id_kelas = ?
+         ORDER BY s.nama_lengkap ASC",
+        [$id_penugasan, (int)$pg['id_kelas']]
+    );
 
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename=Laporan_Nilai_' . preg_replace('/\W+/', '_', $pg['nama_kelas'] . '_' . $pg['kode_mapel']) . '_' . date('Ymd') . '.csv');
     $out = fopen('php://output', 'w');
     fwrite($out, "\xEF\xBB\xBF");
     fputcsv($out, ['Sekolah', 'Kelas', 'Mata Pelajaran', 'Guru', 'NIS', 'Nama Siswa', 'Tugas', 'Kuis', 'UH', 'Praktikum', 'UTS/STS', 'UAS/SAS', 'Nilai Akhir', 'Remedial', 'Nilai Final', 'KKM', 'Ketuntasan', 'Status Publikasi', 'Catatan']);
-    while ($r = $res->fetch_assoc()) {
+    while ($r = $stmt->fetch(PDO::FETCH_ASSOC)) {
         fputcsv($out, [
             SCHOOL_NAME, $pg['nama_kelas'], $pg['nama_mapel'], $guru['nama_lengkap'],
             $r['nis'], $r['nama_lengkap'],
@@ -232,4 +245,3 @@ if ($action === 'export_csv') {
 }
 
 jsonResponse(false, 'Endpoint Penilaian Guru tidak dikenali.');
-?>

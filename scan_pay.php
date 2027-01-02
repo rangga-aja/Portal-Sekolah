@@ -6,16 +6,20 @@ $success = false;
 $detail = null;
 $statusMsg = 'Kode QR tidak valid atau kedaluwarsa. Silakan pilih ulang tagihan pada portal.';
 if (count($tokens) <= 24 && !in_array('', $tokens, true)) {
-    $conn->begin_transaction();
+    $conn->beginTransaction();
     try {
         $marks = implode(',', array_fill(0, count($tokens), '?'));
-        $stmt = $conn->prepare("SELECT t.*, s.nis, s.nama_lengkap, k.nama_kelas, k.jurusan
-            FROM tagihan_spp t JOIN siswa s ON t.id_siswa=s.id_siswa
-            JOIN kelas k ON s.id_kelas=k.id_kelas
-            WHERE t.qr_token IN ($marks) ORDER BY t.id_tagihan FOR UPDATE");
-        $stmt->bind_param(str_repeat('s', count($tokens)), ...$tokens);
-        $stmt->execute();
-        $rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+        $rows = dbFetchAll(
+            $conn,
+            "SELECT t.*, s.nis, s.nama_lengkap, k.nama_kelas, k.jurusan
+             FROM tagihan_spp t
+             JOIN siswa s ON t.id_siswa = s.id_siswa
+             JOIN kelas k ON s.id_kelas = k.id_kelas
+             WHERE t.qr_token IN ($marks)
+             ORDER BY t.id_tagihan
+             FOR UPDATE OF t",
+            $tokens
+        );
         if (count($rows) !== count($tokens) || count(array_unique(array_column($rows, 'id_siswa'))) !== 1) {
             throw new DomainException($statusMsg);
         }
@@ -26,17 +30,15 @@ if (count($tokens) <= 24 && !in_array('', $tokens, true)) {
         if ($detail['status_bayar'] === 'Lunas') {
             $statusMsg = 'Tagihan pilihan sudah tercatat lunas sebelumnya.';
         } else {
-            $upd = $conn->prepare("UPDATE tagihan_spp SET status_bayar='Lunas' WHERE id_tagihan=?");
+            $upd = $conn->prepare("UPDATE tagihan_spp SET status_bayar = 'Lunas' WHERE id_tagihan = ?");
             $ins = $conn->prepare("INSERT INTO pembayaran (no_kuitansi, id_tagihan, tanggal_bayar, metode_bayar, jumlah_bayar, verifikator, keterangan)
                 VALUES (?, ?, NOW(), 'QRIS Scan Mobile (Auto-Verify)', ?, 'Sistem QR Gateway', ?)");
             foreach ($rows as $row) {
-                $id = $row['id_tagihan'];
-                $receipt = 'KWT/' . date('Y/m/') . str_pad($id, 4, '0', STR_PAD_LEFT);
+                $id = (int)$row['id_tagihan'];
+                $receipt = 'KWT/' . date('Y/m/') . str_pad((string)$id, 4, '0', STR_PAD_LEFT);
                 $note = 'Pembayaran SPP via QR - ' . $row['bulan'];
-                $upd->bind_param('i', $id);
-                $upd->execute();
-                $ins->bind_param('sids', $receipt, $id, $row['total_tagihan'], $note);
-                $ins->execute();
+                dbBindAndExecute($upd, [$id]);
+                dbBindAndExecute($ins, [$receipt, $id, $row['total_tagihan'], $note]);
             }
             $statusMsg = 'Pembayaran berhasil diverifikasi. Kuitansi resmi tersedia untuk setiap bulan di portal.';
         }
@@ -46,7 +48,9 @@ if (count($tokens) <= 24 && !in_array('', $tokens, true)) {
         $conn->commit();
         $success = true;
     } catch (Throwable $e) {
-        $conn->rollback();
+        if ($conn->inTransaction()) {
+            $conn->rollBack();
+        }
         $statusMsg = $e instanceof DomainException ? $e->getMessage() : 'Pembayaran gagal diproses. Silakan coba kembali.';
     }
 }

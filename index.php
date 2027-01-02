@@ -10,10 +10,7 @@ $id_user = (int)$_SESSION['id_user'];
 $role = (string)($_SESSION['role'] ?? '');
 $csrfToken = getCsrfToken();
 
-$uStmt = $conn->prepare("SELECT * FROM users WHERE id_user = ?");
-$uStmt->bind_param("i", $id_user);
-$uStmt->execute();
-$user = $uStmt->get_result()->fetch_assoc();
+$user = dbFetchOne($conn, "SELECT * FROM users WHERE id_user = ?", [$id_user]);
 
 if (!$user) {
     session_destroy();
@@ -21,7 +18,7 @@ if (!$user) {
     exit;
 }
 
-// Sinkronkan role dari DB jika baru dimigrasikan dari wali_kelas -> guru
+// Sinkronkan role dari DB
 $role = (string)$user['role'];
 $_SESSION['role'] = $role;
 
@@ -44,24 +41,16 @@ $guruJadwalHariIni = [];
 $guruStats = ['jml_kelas' => 0, 'jml_siswa' => 0, 'jml_mapel' => 0, 'belum_dinilai' => 0, 'persen_hadir' => 0];
 $unreadNotifCount = 0;
 
-$nfCntStmt = $conn->prepare("SELECT COUNT(*) AS n FROM notifikasi WHERE id_user_tujuan = ? AND dibaca = 0");
-$nfCntStmt->bind_param("i", $id_user);
-$nfCntStmt->execute();
-$unreadNotifCount = (int)$nfCntStmt->get_result()->fetch_assoc()['n'];
+$nfCntRow = dbFetchOne($conn, "SELECT COUNT(*) AS n FROM notifikasi WHERE id_user_tujuan = ? AND dibaca = FALSE", [$id_user]);
+$unreadNotifCount = (int)($nfCntRow['n'] ?? 0);
 
 if ($role === 'super_admin') {
-    $q = $conn->prepare("SELECT * FROM super_admin WHERE id_user = ?");
-    $q->bind_param("i", $id_user);
-    $q->execute();
-    $profil = $q->get_result()->fetch_assoc() ?: [];
+    $profil = dbFetchOne($conn, "SELECT * FROM super_admin WHERE id_user = ?", [$id_user]) ?: [];
     $roleLabel = 'Super Admin Sekolah';
     $displayName = $profil['nama_lengkap'] ?? $namaAkun;
     $subLabel = 'NIP: ' . ($profil['nip'] ?? $user['nomor_induk']) . ' • ' . $namaAkun;
 } elseif ($role === 'admin_tu') {
-    $q = $conn->prepare("SELECT * FROM admin_tu WHERE id_user = ?");
-    $q->bind_param("i", $id_user);
-    $q->execute();
-    $profil = $q->get_result()->fetch_assoc() ?: [];
+    $profil = dbFetchOne($conn, "SELECT * FROM admin_tu WHERE id_user = ?", [$id_user]) ?: [];
     $roleLabel = 'Admin Tata Usaha / Bendahara SPP';
     $displayName = $profil['nama_lengkap'] ?? $namaAkun;
     $subLabel = 'NIP: ' . ($profil['nip'] ?? $user['nomor_induk']) . ' • ' . $namaAkun;
@@ -73,60 +62,74 @@ if ($role === 'super_admin') {
         $idGuru = (int)$guru['id_guru'];
         $waliKelasAktif = getActiveWaliKelas($conn, $idGuru, $idSemAktif);
 
-        $pgStmt = $conn->prepare("
-            SELECT pg.*, k.nama_kelas, k.jurusan, k.tingkat, m.kode_mapel, m.nama_mapel, m.kkm,
-                   (SELECT COUNT(*) FROM siswa s WHERE s.id_kelas = pg.id_kelas) AS jumlah_siswa
-            FROM penugasan_guru pg
-            JOIN kelas k ON k.id_kelas = pg.id_kelas
-            JOIN mata_pelajaran m ON m.id_mapel = pg.id_mapel
-            WHERE pg.id_guru = ? AND pg.id_semester = ? AND pg.status_aktif = 1
-            ORDER BY k.nama_kelas ASC, m.nama_mapel ASC
-        ");
-        $pgStmt->bind_param("ii", $idGuru, $idSemAktif);
-        $pgStmt->execute();
-        $guruPenugasanList = $pgStmt->get_result()->fetch_all(MYSQLI_ASSOC);
+        $guruPenugasanList = dbFetchAll(
+            $conn,
+            "SELECT pg.*, k.nama_kelas, k.jurusan, k.tingkat, m.kode_mapel, m.nama_mapel, m.kkm,
+                    (SELECT COUNT(*) FROM siswa s WHERE s.id_kelas = pg.id_kelas) AS jumlah_siswa
+             FROM penugasan_guru pg
+             JOIN kelas k ON k.id_kelas = pg.id_kelas
+             JOIN mata_pelajaran m ON m.id_mapel = pg.id_mapel
+             WHERE pg.id_guru = ? AND pg.id_semester = ? AND pg.status_aktif = TRUE
+             ORDER BY k.nama_kelas ASC, m.nama_mapel ASC",
+            [$idGuru, $idSemAktif]
+        );
 
         // Statistik real dari database
-        $kelasIds = array_values(array_unique(array_column($guruPenugasanList, 'id_kelas')));
-        $mapelIds = array_values(array_unique(array_column($guruPenugasanList, 'id_mapel')));
+        $kelasIds = array_values(array_unique(array_map('intval', array_column($guruPenugasanList, 'id_kelas'))));
+        $mapelIds = array_values(array_unique(array_map('intval', array_column($guruPenugasanList, 'id_mapel'))));
         $guruStats['jml_kelas'] = count($kelasIds);
         $guruStats['jml_mapel'] = count($mapelIds);
         if (count($kelasIds) > 0) {
-            $inK = implode(',', array_map('intval', $kelasIds));
-            $guruStats['jml_siswa'] = (int)$conn->query("SELECT COUNT(*) AS n FROM siswa WHERE id_kelas IN ($inK)")->fetch_assoc()['n'];
+            $marks = implode(',', array_fill(0, count($kelasIds), '?'));
+            $cntSw = dbFetchOne($conn, "SELECT COUNT(*) AS n FROM siswa WHERE id_kelas IN ($marks)", $kelasIds);
+            $guruStats['jml_siswa'] = (int)($cntSw['n'] ?? 0);
         }
-        $bdStmt = $conn->prepare("SELECT COUNT(*) AS n FROM pengumpulan_tugas pt JOIN tugas t ON t.id_tugas = pt.id_tugas WHERE t.id_guru = ? AND pt.status_nilai = 'Belum Dinilai'");
-        $bdStmt->bind_param("i", $idGuru);
-        $bdStmt->execute();
-        $guruStats['belum_dinilai'] = (int)$bdStmt->get_result()->fetch_assoc()['n'];
+        $bdRow = dbFetchOne(
+            $conn,
+            "SELECT COUNT(*) AS n FROM pengumpulan_tugas pt JOIN tugas t ON t.id_tugas = pt.id_tugas WHERE t.id_guru = ? AND pt.status_nilai = 'Belum Dinilai'",
+            [$idGuru]
+        );
+        $guruStats['belum_dinilai'] = (int)($bdRow['n'] ?? 0);
 
-        $abStmt = $conn->prepare("SELECT COUNT(*) AS tot, SUM(da.status IN ('H','T')) AS hadir FROM detail_absensi da JOIN sesi_absensi sa ON sa.id_sesi = da.id_sesi WHERE sa.id_guru = ? AND sa.id_semester = ?");
-        $abStmt->bind_param("ii", $idGuru, $idSemAktif);
-        $abStmt->execute();
-        $abRow = $abStmt->get_result()->fetch_assoc();
-        $guruStats['persen_hadir'] = ((int)$abRow['tot'] > 0) ? round(((int)$abRow['hadir'] / (int)$abRow['tot']) * 100, 1) : 0;
+        $abRow = dbFetchOne(
+            $conn,
+            "SELECT COUNT(*) AS tot,
+                    COALESCE(SUM(CASE WHEN da.status IN ('H','T') THEN 1 ELSE 0 END), 0) AS hadir
+             FROM detail_absensi da
+             JOIN sesi_absensi sa ON sa.id_sesi = da.id_sesi
+             WHERE sa.id_guru = ? AND sa.id_semester = ?",
+            [$idGuru, $idSemAktif]
+        );
+        $guruStats['persen_hadir'] = ((int)($abRow['tot'] ?? 0) > 0) ? round(((int)$abRow['hadir'] / (int)$abRow['tot']) * 100, 1) : 0;
 
         // Jadwal mengajar hari ini
         $dayMap = ['Mon' => 'Senin', 'Tue' => 'Selasa', 'Wed' => 'Rabu', 'Thu' => 'Kamis', 'Fri' => 'Jumat', 'Sat' => 'Sabtu', 'Sun' => 'Minggu'];
         $hariIni = $dayMap[date('D')] ?? 'Senin';
-        $jhStmt = $conn->prepare("SELECT j.*, k.nama_kelas, m.nama_mapel FROM jadwal_pelajaran j JOIN kelas k ON k.id_kelas=j.id_kelas JOIN mata_pelajaran m ON m.id_mapel=j.id_mapel WHERE j.id_guru=? AND j.id_semester=? AND j.hari=? AND j.status_aktif=1 ORDER BY j.jam_mulai ASC");
-        $jhStmt->bind_param("iis", $idGuru, $idSemAktif, $hariIni);
-        $jhStmt->execute();
-        $guruJadwalHariIni = $jhStmt->get_result()->fetch_all(MYSQLI_ASSOC);
+        $guruJadwalHariIni = dbFetchAll(
+            $conn,
+            "SELECT j.*, k.nama_kelas, m.nama_mapel
+             FROM jadwal_pelajaran j
+             JOIN kelas k ON k.id_kelas = j.id_kelas
+             JOIN mata_pelajaran m ON m.id_mapel = j.id_mapel
+             WHERE j.id_guru = ? AND j.id_semester = ? AND j.hari = ? AND j.status_aktif = TRUE
+             ORDER BY j.jam_mulai ASC",
+            [$idGuru, $idSemAktif, $hariIni]
+        );
     }
     $roleLabel = $waliKelasAktif ? ('Guru • Wali Kelas ' . $waliKelasAktif['nama_kelas']) : 'Guru Mata Pelajaran';
     $subLabel = 'NIP: ' . ($guru['nip'] ?? $user['nomor_induk']) . ' • ' . $namaAkun;
 } elseif ($role === 'siswa_ortu') {
-    $q = $conn->prepare("SELECT s.*, k.tingkat, k.jurusan, k.nama_kelas, k.nominal_spp_pokok, k.nominal_praktikum,
-                         g.nama_lengkap AS nama_wali, g.nip AS nip_wali, g.no_hp AS hp_wali
-                         FROM siswa s
-                         JOIN kelas k ON s.id_kelas = k.id_kelas
-                         LEFT JOIN penugasan_wali_kelas pwk ON pwk.id_kelas = k.id_kelas AND pwk.id_semester = ? AND pwk.status_aktif = 1
-                         LEFT JOIN guru g ON g.id_guru = pwk.id_guru
-                         WHERE s.id_user = ?");
-    $q->bind_param("ii", $idSemAktif, $id_user);
-    $q->execute();
-    $profil = $q->get_result()->fetch_assoc() ?: [];
+    $profil = dbFetchOne(
+        $conn,
+        "SELECT s.*, k.tingkat, k.jurusan, k.nama_kelas, k.nominal_spp_pokok, k.nominal_praktikum,
+                g.nama_lengkap AS nama_wali, g.nip AS nip_wali, g.no_hp AS hp_wali
+         FROM siswa s
+         JOIN kelas k ON s.id_kelas = k.id_kelas
+         LEFT JOIN penugasan_wali_kelas pwk ON pwk.id_kelas = k.id_kelas AND pwk.id_semester = ? AND pwk.status_aktif = TRUE
+         LEFT JOIN guru g ON g.id_guru = pwk.id_guru
+         WHERE s.id_user = ?",
+        [$idSemAktif, $id_user]
+    ) ?: [];
     $roleLabel = 'Siswa & Orang Tua';
     $displayName = $profil['nama_lengkap'] ?? $namaAkun;
     $subLabel = 'NIS: ' . ($profil['nis'] ?? $user['nomor_induk']) . ' • Kelas ' . ($profil['nama_kelas'] ?? '-');
@@ -142,52 +145,74 @@ $allUsersList = [];
 $unpaidCount = 0;
 $siswaUpcomingTugas = 0;
 
-$allKelasList = $conn->query("SELECT * FROM kelas ORDER BY FIELD(tingkat, 'X', 'XI', 'XII'), nama_kelas ASC")->fetch_all(MYSQLI_ASSOC);
-$pengumumanList = $conn->query("SELECT * FROM pengumuman ORDER BY tanggal_posting DESC, id_pengumuman DESC")->fetch_all(MYSQLI_ASSOC);
+$allKelasList = dbFetchAll(
+    $conn,
+    "SELECT * FROM kelas
+     ORDER BY CASE tingkat WHEN 'X' THEN 1 WHEN 'XI' THEN 2 WHEN 'XII' THEN 3 ELSE 4 END, nama_kelas ASC"
+);
+$pengumumanList = dbFetchAll($conn, "SELECT * FROM pengumuman ORDER BY tanggal_posting DESC, id_pengumuman DESC");
 
 if ($role === 'siswa_ortu' && !empty($profil['id_siswa'])) {
     $sid = (int)$profil['id_siswa'];
     $kid = (int)$profil['id_kelas'];
-    $tagihanList = $conn->query("SELECT t.*, p.no_kuitansi, p.tanggal_bayar, p.metode_bayar
-                                 FROM tagihan_spp t LEFT JOIN pembayaran p ON p.id_tagihan = t.id_tagihan
-                                 WHERE t.id_siswa = $sid ORDER BY t.jatuh_tempo DESC, t.id_tagihan DESC")->fetch_all(MYSQLI_ASSOC);
-    $notifList = $conn->query("SELECT * FROM notifikasi_pengingat WHERE id_siswa = $sid ORDER BY created_at DESC")->fetch_all(MYSQLI_ASSOC);
+    $tagihanList = dbFetchAll(
+        $conn,
+        "SELECT t.*, p.no_kuitansi, p.tanggal_bayar, p.metode_bayar
+         FROM tagihan_spp t
+         LEFT JOIN pembayaran p ON p.id_tagihan = t.id_tagihan
+         WHERE t.id_siswa = ?
+         ORDER BY t.jatuh_tempo DESC, t.id_tagihan DESC",
+        [$sid]
+    );
+    $notifList = dbFetchAll($conn, "SELECT * FROM notifikasi_pengingat WHERE id_siswa = ? ORDER BY created_at DESC", [$sid]);
     $unpaidCount = count(array_filter($tagihanList, fn($t) => $t['status_bayar'] === 'Belum Lunas'));
 
-    $utStmt = $conn->prepare("SELECT COUNT(*) AS n FROM tugas t LEFT JOIN pengumpulan_tugas pt ON pt.id_tugas=t.id_tugas AND pt.id_siswa=? WHERE t.id_kelas=? AND t.status_aktif=1 AND pt.id_pengumpulan IS NULL");
-    $utStmt->bind_param("ii", $sid, $kid);
-    $utStmt->execute();
-    $siswaUpcomingTugas = (int)$utStmt->get_result()->fetch_assoc()['n'];
+    $utRow = dbFetchOne(
+        $conn,
+        "SELECT COUNT(*) AS n
+         FROM tugas t
+         LEFT JOIN pengumpulan_tugas pt ON pt.id_tugas = t.id_tugas AND pt.id_siswa = ?
+         WHERE t.id_kelas = ? AND t.status_aktif = TRUE AND pt.id_pengumpulan IS NULL",
+        [$sid, $kid]
+    );
+    $siswaUpcomingTugas = (int)($utRow['n'] ?? 0);
 } elseif ($role === 'admin_tu') {
-    $allTagihanAdmin = $conn->query("SELECT t.*, s.nis, s.nisn, s.nama_lengkap, s.nama_ayah, k.nama_kelas, k.jurusan, p.no_kuitansi, p.metode_bayar
-                                     FROM tagihan_spp t
-                                     JOIN siswa s ON t.id_siswa = s.id_siswa
-                                     JOIN kelas k ON s.id_kelas = k.id_kelas
-                                     LEFT JOIN pembayaran p ON p.id_tagihan = t.id_tagihan
-                                     ORDER BY t.status_bayar ASC, t.id_tagihan DESC")->fetch_all(MYSQLI_ASSOC);
-    $allSiswaList = $conn->query("SELECT s.id_siswa, s.nis, s.nama_lengkap, k.nama_kelas, k.jurusan FROM siswa s JOIN kelas k ON s.id_kelas = k.id_kelas ORDER BY s.nama_lengkap ASC")->fetch_all(MYSQLI_ASSOC);
+    $allTagihanAdmin = dbFetchAll(
+        $conn,
+        "SELECT t.*, s.nis, s.nisn, s.nama_lengkap, s.nama_ayah, k.nama_kelas, k.jurusan, p.no_kuitansi, p.metode_bayar
+         FROM tagihan_spp t
+         JOIN siswa s ON t.id_siswa = s.id_siswa
+         JOIN kelas k ON s.id_kelas = k.id_kelas
+         LEFT JOIN pembayaran p ON p.id_tagihan = t.id_tagihan
+         ORDER BY t.status_bayar ASC, t.id_tagihan DESC"
+    );
+    $allSiswaList = dbFetchAll($conn, "SELECT s.id_siswa, s.nis, s.nama_lengkap, k.nama_kelas, k.jurusan FROM siswa s JOIN kelas k ON s.id_kelas = k.id_kelas ORDER BY s.nama_lengkap ASC");
 } elseif ($role === 'super_admin') {
-    $allUsersList = $conn->query("
-        SELECT u.*,
+    $allUsersList = dbFetchAll(
+        $conn,
+        "SELECT u.*,
             COALESCE(sa.nama_lengkap, tu.nama_lengkap, gr.nama_lengkap, sw.nama_lengkap) AS nama_asli,
             COALESCE(
                 sa.jabatan,
                 tu.jabatan,
-                IF(kw.nama_kelas IS NOT NULL, CONCAT('Guru • Wali Kelas ', kw.nama_kelas), CONCAT('Guru • ', COALESCE(gr.bidang_keahlian, 'Pengajar'))),
-                CONCAT('Siswa Kelas ', ks.nama_kelas, ' (Ortu: ', sw.nama_ayah, ')')
+                CASE WHEN kw.nama_kelas IS NOT NULL THEN 'Guru • Wali Kelas ' || kw.nama_kelas
+                     WHEN gr.id_guru IS NOT NULL THEN 'Guru • ' || COALESCE(gr.bidang_keahlian, 'Pengajar')
+                     ELSE NULL END,
+                'Siswa Kelas ' || ks.nama_kelas || ' (Ortu: ' || sw.nama_ayah || ')'
             ) AS keterangan_unit,
             COALESCE(sa.no_hp, tu.no_hp, gr.no_hp, sw.no_hp_ortu) AS kontak_hp
-        FROM users u
-        LEFT JOIN super_admin sa ON sa.id_user = u.id_user
-        LEFT JOIN admin_tu tu ON tu.id_user = u.id_user
-        LEFT JOIN guru gr ON gr.id_user = u.id_user
-        LEFT JOIN penugasan_wali_kelas pwk ON pwk.id_guru = gr.id_guru AND pwk.id_semester = $idSemAktif AND pwk.status_aktif = 1
-        LEFT JOIN kelas kw ON kw.id_kelas = pwk.id_kelas
-        LEFT JOIN siswa sw ON sw.id_user = u.id_user
-        LEFT JOIN kelas ks ON ks.id_kelas = sw.id_kelas
-        ORDER BY FIELD(u.role, 'super_admin', 'admin_tu', 'guru', 'siswa_ortu'), u.id_user ASC
-    ")->fetch_all(MYSQLI_ASSOC);
-    $allSiswaList = $conn->query("SELECT s.id_siswa, s.nis, s.nama_lengkap, k.nama_kelas, k.jurusan FROM siswa s JOIN kelas k ON s.id_kelas = k.id_kelas ORDER BY s.nama_lengkap ASC")->fetch_all(MYSQLI_ASSOC);
+         FROM users u
+         LEFT JOIN super_admin sa ON sa.id_user = u.id_user
+         LEFT JOIN admin_tu tu ON tu.id_user = u.id_user
+         LEFT JOIN guru gr ON gr.id_user = u.id_user
+         LEFT JOIN penugasan_wali_kelas pwk ON pwk.id_guru = gr.id_guru AND pwk.id_semester = ? AND pwk.status_aktif = TRUE
+         LEFT JOIN kelas kw ON kw.id_kelas = pwk.id_kelas
+         LEFT JOIN siswa sw ON sw.id_user = u.id_user
+         LEFT JOIN kelas ks ON ks.id_kelas = sw.id_kelas
+         ORDER BY CASE u.role WHEN 'super_admin' THEN 1 WHEN 'admin_tu' THEN 2 WHEN 'guru' THEN 3 WHEN 'siswa_ortu' THEN 4 ELSE 5 END, u.id_user ASC",
+        [$idSemAktif]
+    );
+    $allSiswaList = dbFetchAll($conn, "SELECT s.id_siswa, s.nis, s.nama_lengkap, k.nama_kelas, k.jurusan FROM siswa s JOIN kelas k ON s.id_kelas = k.id_kelas ORDER BY s.nama_lengkap ASC");
 }
 
 $baseUrl = getBaseUrl();
@@ -670,7 +695,7 @@ $baseUrl = getBaseUrl();
                                         <td class="py-3.5 px-4"><?= (int)$uRow['status_aktif'] === 1 ? '<span class="px-2.5 py-1 text-[11px] badge-paid">Aktif</span>' : '<span class="px-2.5 py-1 text-[11px] badge-unpaid">Nonaktif</span>' ?></td>
                                         <td class="py-3.5 px-4 text-right whitespace-nowrap">
                                             <div class="inline-flex items-center gap-1.5">
-                                                <button type="button" onclick='openEditAccountModal(<?= json_encode(["id_user" => $uRow["id_user"], "nomor_induk" => $uRow["nomor_induk"], "nama_akun" => $uRow["nama_akun"], "status_aktif" => $uRow["status_aktif"]]) ?>)' class="btn-navy min-h-[38px] px-3 py-1.5 text-xs">Ubah</button>
+                                                <button type="button" onclick='openEditAccountModal(<?= json_encode(["id_user" => (int)$uRow["id_user"], "nomor_induk" => $uRow["nomor_induk"], "nama_akun" => $uRow["nama_akun"], "status_aktif" => (int)$uRow["status_aktif"]]) ?>)' class="btn-navy min-h-[38px] px-3 py-1.5 text-xs">Ubah</button>
                                                 <button type="button" onclick="adminResetPassword(<?= (int)$uRow['id_user'] ?>, '<?= htmlspecialchars($uRow['nama_akun'], ENT_QUOTES) ?>')" class="btn-warn min-h-[38px] px-3 py-1.5 text-xs">Reset Sandi</button>
                                                 <?php if ((int)$uRow['id_user'] !== $id_user): ?><button type="button" onclick="adminDeleteAccount(<?= (int)$uRow['id_user'] ?>, '<?= htmlspecialchars($uRow['nama_akun'], ENT_QUOTES) ?>')" class="btn-danger min-h-[38px] px-3 py-1.5 text-xs">Hapus</button><?php endif; ?>
                                             </div>
